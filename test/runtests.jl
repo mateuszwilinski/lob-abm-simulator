@@ -18,4 +18,7 @@ using .SimpleABM: Experiments
     include("test_classification.jl")
     include("test_reproducibility.jl")
     include("test_diagnostics.jl")
+    include("test_order_streams.jl")
+    include("test_matching_strategies.jl")
+    include("test_self_trading.jl")
 end
