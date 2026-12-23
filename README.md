@@ -176,7 +176,10 @@ With `--config`, an explicit `--setting` replaces the group's strategy parameter
 and starting budget. Its count stays as configured unless `--agents` is given.
 The TOML `net` path resolves relative to its file. Supply `graph_seed` as an
 integer if known. An explicit `--net` replaces the graph and clears its old
-provenance. Each row connects distinct IDs with a probability in [0, 1].
+provenance. The graph is simple and undirected. Each row connects distinct IDs
+with a probability in [0, 1]. Each pair may appear only once, in either
+orientation, even if the weights differ. Row order determines neighbour
+order. An empty file represents isolated traders.
 
 ### Structured runs and replay
 
@@ -187,18 +190,34 @@ Use `--run-dir` with a **new** directory. It is mutually exclusive with
 mkdir -p results
 printf '1,2,0.25\n2,3,0.25\n3,4,0.25\n4,1,0.25\n' > results/ring-example.csv
 julia --project=. experiments/run_net_abm.jl --net "$PWD/results/ring-example.csv" --agents 4 --setting active --seed 17 -e 4000 -s -p --run-dir results/ring-17
-julia --project=. experiments/run_net_abm.jl --config results/ring-17/config.toml --run-dir results/ring-replay
-for f in mid_net_17_1.csv events_net_17_1.csv snapshots_net_17_1.csv; do
-    cmp "results/ring-17/$f" "results/ring-replay/$f"
-done
+julia --project=. experiments/run_net_abm.jl --replay results/ring-17 --run-dir results/ring-replay
 ```
 
 Each directory contains the resolved `config.toml`, an ordered `groups.toml`
 mapping of labels to ID ranges, and `metadata.toml`. A network run also
 archives the input bytes as `network.csv`. The saved configuration points
 to that file and checks its SHA-256 digest. Edge order affects the simulation.
-Keep the whole directory together. For a heterogeneous replay, pass the saved
-configuration to `run_simple_abm.jl` with a fresh `--run-dir`.
+
+**Strict replay** takes only `--replay SOURCE_RUN --run-dir NEW_RUN`. Use a
+fresh directory outside the source run and the same driver as the original.
+For the [classification example](#published-classification-setting), run
+
+```sh
+julia --project=. experiments/run_simple_abm.jl --replay results/classification-17 --run-dir results/classification-replay
+```
+
+Replay verifies the completed run's metadata, resolved configuration,
+archived network when applicable and any retained simulation CSVs. The
+original simulation CSVs can be removed to save space if their SHA-256
+digests remain in the metadata. Keep all other files together. The new
+run records its source and outcome, and completes only when each expected
+CSV matches the recorded digest. A mismatch reports the file and both hashes.
+
+**Starting a variation** with `--config results/ring-17/config.toml` allows
+overrides such as `--seed 18`. This checks the saved configuration and
+retained network input but skips output comparisons. A standalone TOML file
+may also be named `config.toml`. When `groups.toml` sits alongside it,
+the drivers require the run's metadata.
 
 Only `status = "complete"` denotes a finished run. Treat missing metadata,
 `running` after interruption or `failed` as incomplete. Metadata records the

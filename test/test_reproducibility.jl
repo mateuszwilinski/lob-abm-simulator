@@ -70,7 +70,8 @@ end
         end
 
         simple = Experiments.resolve(:simple, common).config
-        @testset "Recording independence for $kind" for (kind, cfg) in ((:net, active), (:simple, simple))
+        cases = ((:net, active), (:simple, simple), (:classification, short_classification()))
+        @testset "Recording independence for $kind" for (kind, cfg) in cases
             off = recorded_run(cfg, false, 0)
             events = recorded_run(cfg, true, 0)
             shallow = recorded_run(cfg, true, 2)
@@ -78,6 +79,12 @@ end
             @test !haskey(off.result, "events")
             @test !haskey(events.result, "snapshots")
             @test !isempty(events.result["events"])
+            if kind === :classification
+                for ids in (131:230, 231:330, 331:430, 431:530)
+                    @test any(e -> e.type in (0, 1) && e.order_id > 100 && e.agent_id in ids,
+                              events.result["events"])
+                end
+            end
             for recorded in (events, shallow, deep)
                 # Empty price levels and market order prices may be NaN.
                 @test isequal(recorded.result["mid_price"], off.result["mid_price"])

@@ -25,6 +25,64 @@ function group_map(groups)
     end
 end
 
+function recorded_digest(meta, name)
+    files = get(meta, "files", nothing)
+    entry = files isa Dict ? get(files, name, nothing) : nothing
+    digest = entry isa Dict ? get(entry, "sha256", nothing) : nothing
+    digest isa String && occursin(r"^[0-9a-f]{64}\z", digest) ||
+        throw(ArgumentError("Missing or invalid SHA-256 for $name in metadata.toml"))
+    return digest
+end
+
+function check_digest(name, expected, actual)
+    expected == actual ||
+        throw(ArgumentError("SHA-256 mismatch for $name (expected $expected, actual $actual)"))
+end
+
+function saved_metadata(source)
+    path = joinpath(dirname(source), "metadata.toml")
+    isfile(path) || throw(ArgumentError("Missing run metadata at $path"))
+    meta = TOML.parsefile(path)
+    get(meta, "status", "") == "complete" ||
+        throw(ArgumentError("Cannot use an incomplete run at $(dirname(source))"))
+    check_digest(source, recorded_digest(meta, "config.toml"), checksum(source))
+    return meta
+end
+
+"""Verify archived inputs and any retained outputs before creating the destination."""
+function replay_inputs(src, dir, cfg, meta)
+    # A nested destination would modify the source, even through a symlink.
+    parent = dirname(dir)
+    while !isdir(parent)
+        parent = dirname(parent)
+    end
+    first(splitpath(relpath(realpath(parent), realpath(src)))) == ".." ||
+        throw(ArgumentError("Choose a --run-dir outside the source run $src"))
+
+    if cfg["family"] == "net"
+        path = joinpath(src, "network.csv")
+        cfg["net"] == "network.csv" && isfile(path) && !islink(path) ||
+            throw(ArgumentError("Replay requires the archived network at $path"))
+        expected = recorded_digest(meta, "network.csv")
+        check_digest("network.csv in config.toml", expected, get(cfg, "network_sha256", nothing))
+        graph = get(meta, "graph", nothing)
+        check_digest("network.csv in metadata.toml", expected, graph isa Dict ? get(graph, "sha256", nothing) : nothing)
+        check_digest(path, expected, checksum(path))
+    end
+    hashes = Dict{String,String}()
+    for name in values(csv_names(cfg))
+        path = joinpath(src, name)
+        hashes[name] = recorded_digest(meta, name)
+        if ispath(path) || islink(path)
+            isfile(path) || throw(ArgumentError("Expected a CSV file at $path"))
+            check_digest(path, hashes[name], checksum(path))
+        end
+    end
+    return Dict{String,Any}("source_run" => src, "source_revision" => get(meta, "revision", "unknown"),
+                            "config_sha256" => recorded_digest(meta, "config.toml"),
+                            "expected_sha256" => hashes, "outcome" => "running")
+end
+
 function run_metadata(spec)
     revision, dirty = git_info()
     manifest = joinpath(ROOT, "Manifest.toml")
@@ -47,6 +105,7 @@ function structured(spec)
     dir = spec.dir
     ispath(dir) && throw(ArgumentError("Run directory already exists: $dir"))
     meta = run_metadata(spec)
+    isnothing(spec.replay) || (meta["replay"] = copy(spec.replay))
     mkpath(dirname(dir))
     mkdir(dir)
     record = joinpath(dir, "metadata.toml")
@@ -83,11 +142,20 @@ function structured(spec)
         meta["counts"] = counts(result)
         meta["files"] = Dict(basename(p) => Dict("bytes"=>filesize(p), "sha256"=>checksum(p))
                              for p in readdir(dir; join=true) if p != record)
+        if !isnothing(spec.replay)
+            for (name, expected) in spec.replay["expected_sha256"]
+                files = meta["files"]
+                actual = haskey(files, name) ? files[name]["sha256"] : "missing"
+                check_digest(name, expected, actual)
+            end
+            meta["replay"]["outcome"] = "matched"
+        end
         meta["status"] = "complete"
         cfg["family"] == "simple" && println(result["mid_price"][end-5:end])
         return result
     catch err
         meta["status"] = "failed"
+        isnothing(spec.replay) || (meta["replay"]["outcome"] = "failed")
         meta["error"] = sprint(showerror, err)
         rethrow()
     finally
