@@ -149,90 +149,26 @@ function match_order!(
                 sim::Dict,
                 params::Dict
                 )
-    time = sim["current_time"]
     msgs = Vector{Dict}()
-    while length(book_level) > 1
-        o = first(book_level)
-        if get_size(o) == get_size(order)
-            execution_size = get_size(order)
-            o.size[] = 0
-            delete!(book_level, o)
-            order.size[] = 0
+    while !isempty(book_level) && get_size(order) > 0
+        passive = first(book_level)
+        execution_size = min(get_size(order), get_size(passive))
+        order.size[] -= execution_size
+        passive.size[] -= execution_size
 
-            msg = process_execution_information!(
-                                            execution_size,
-                                            order,
-                                            o,
-                                            book,
-                                            sim,
-                                            params
-                                            )
-            push!(msgs, msg)
-            return msgs
-        elseif get_size(o) > get_size(order)
-            execution_size = get_size(order)
-            o.size[] -= get_size(order)
-            order.size[] = 0
-
-            msg = process_execution_information!(
-                                            execution_size,
-                                            order,
-                                            o,
-                                            book,
-                                            sim,
-                                            params
-                                            )
-            push!(msgs, msg)
-            return msgs
-        else
-            execution_size = get_size(o)
-            order.size[] -= get_size(o)
-            o.size[] = 0
-            delete!(book_level, o)
-
-            msg = process_execution_information!(
-                                            execution_size,
-                                            order,
-                                            o,
-                                            book,
-                                            sim,
-                                            params
-                                            )
-            push!(msgs, msg)
+        filled = get_size(passive) == 0
+        level_exhausted = filled && length(book_level) == 1
+        if level_exhausted
+            delete!(book_side, passive.price)
+            update_side(book)
+        elseif filled
+            delete!(book_level, passive)
         end
-    end
-    # we still need to deal with the last order
-    last_order = last(book_level)
-    if get_size(last_order) > get_size(order)
-        execution_size = get_size(order)
-        last_order.size[] -= get_size(order)
-        order.size[] = 0
 
-        msg = process_execution_information!(
-            execution_size,
-            order,
-            last_order,
-            book,
-            sim,
-            params
-            )
+        msg = process_execution_information!(execution_size, order, passive, book, sim, params)
         push!(msgs, msg)
-    else
-        execution_size = get_size(last_order)
-        order.size[] -= get_size(last_order)
-        last_order.size[] = 0
-        delete!(book_side, last_order.price)
-        update_side(book)
-
-        msg = process_execution_information!(
-            execution_size,
-            order,
-            last_order,
-            book,
-            sim,
-            params
-            )
-        push!(msgs, msg)
+        # The detached level still contains its final order.
+        level_exhausted && break
     end
     return msgs
 end
@@ -307,14 +243,12 @@ end
 Remove matched orders from "agents" orders.
 """
 function remove_matched_orders!(msgs::Vector{Dict}, agents::Dict{Int64, Agent})
-    if !isempty(msgs)
-        # check whether the last matching was not partial
-        msg = msgs[end]
-        if get_size(agents[msg["recipient"]].orders[msg["order_id"]]) == 0
-            delete!(agents[msg["recipient"]].orders, msg["order_id"])
-        end
-        # remove all other orders
-        for msg in msgs[1:(end-1)]
+    # Delete the last match first, then the rest in order. Later cancellations
+    # sample from these dictionaries and depend on their deletion history.
+    n = length(msgs)
+    for i in 0:(n - 1)
+        msg = msgs[i == 0 ? n : i]
+        if msg["order_size"] == 0
             delete!(agents[msg["recipient"]].orders, msg["order_id"])
         end
     end
