@@ -151,7 +151,6 @@ function structured(spec)
             meta["replay"]["outcome"] = "matched"
         end
         meta["status"] = "complete"
-        cfg["family"] == "simple" && println(result["mid_price"][end-5:end])
         return result
     catch err
         meta["status"] = "failed"

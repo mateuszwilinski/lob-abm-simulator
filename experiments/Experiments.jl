@@ -147,7 +147,6 @@ function main(kind, argv)
         throw(ArgumentError("Refusing to overwrite a structured directory with --dir"))
     result = simulate(setup(spec.config))
     export_csv(spec.config, result, spec.dir)
-    kind == :simple && println(result["mid_price"][end-5:end])
     return result
 end
 

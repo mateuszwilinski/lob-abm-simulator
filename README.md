@@ -114,8 +114,8 @@ run constructs a fresh budget shared by its own agents.
 julia --project=. experiments/run_simple_abm.jl --end_time 4000 --tick_size 0.01 --seed 1 -s -p --levels 3
 ```
 
-Use a horizon divisible by four and at least eight. The existing price schedule
-changes at quarter intervals, and the script prints the final six mid-prices.
+Use a horizon divisible by four and at least eight. The fundamental price
+changes at quarter intervals.
 See [simple.toml](experiments/configs/simple.toml) for the
 strategy variants. Population sizes can be changed with flags such as `--mm1`,
 `--mt1`, `--fund1`, `--chart1` and `--nois1`.
