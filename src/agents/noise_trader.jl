@@ -1,6 +1,3 @@
-
-import Distributions: Exponential
-
 """
     NoiseTrader(id, limit_rate, market_rate, cancel_rate, sigma, size, size_sigma)
 

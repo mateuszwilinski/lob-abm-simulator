@@ -1,6 +1,3 @@
-
-using CSV
-
 # Custom struct for event data
 struct Event{T <: Integer, F <: Real}
     time::T

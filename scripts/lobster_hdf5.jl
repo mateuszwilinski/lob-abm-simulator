@@ -17,8 +17,9 @@ function main()
     name = try ARGS[3] catch e "simple_1_1" end
 
     # Load the full events data
-    events_input = string("../results/", events_name, ".csv")
-    snapshots_input = string("../results/", snapshots_name, ".csv")
+    directory = normpath(@__DIR__, "..", "results")
+    events_input = joinpath(directory, events_name * ".csv")
+    snapshots_input = joinpath(directory, snapshots_name * ".csv")
     
     events = DataFrame(CSV.File(events_input, delim=',', header=false))
     snapshots = DataFrame(CSV.File(snapshots_input, delim=',', header=false))
@@ -57,7 +58,7 @@ function main()
     labels = zeros(Int64, length(events))
 
     # Save the LOBSTER version
-    h5open(string("../results/", name, ".h5"), "w") do file
+    h5open(joinpath(directory, name * ".h5"), "w") do file
         file[joinpath(name, "EVENTS")] = events
         file[joinpath(name, "SNAPSHOTS")] = snapshots
         file[joinpath(name, "LABELS")] = labels

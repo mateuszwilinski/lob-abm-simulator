@@ -12,7 +12,8 @@ function main()
     events_name = try ARGS[1] catch e "events_net_1_1" end
 
     # Load the full events data
-    events_input = string("../results/", events_name, ".csv")
+    directory = normpath(@__DIR__, "..", "results")
+    events_input = joinpath(directory, events_name * ".csv")
     events = DataFrame(CSV.File(events_input, delim=',', header=false))
 
     # Add the header
@@ -59,7 +60,7 @@ function main()
                         ]]
 
     # Save the LOBSTER version
-    output = string("../results/", events_name, "_atten.csv")
+    output = joinpath(directory, events_name * "_atten.csv")
     CSV.write(output, attention_data)
 end
 

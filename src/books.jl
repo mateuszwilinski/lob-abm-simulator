@@ -1,6 +1,3 @@
-
-import DataStructures: OrderedSet
-
 mutable struct Book{T <: Real}
     bids::Dict{T, OrderedSet{LimitOrder}}
     asks::Dict{T, OrderedSet{LimitOrder}}
@@ -8,6 +5,15 @@ mutable struct Book{T <: Real}
     best_ask::T
     symbol::String
     tick_size::T  # TODO: do we really need tick size here?
+end
+
+"""Create an empty order book for `symbol`. A tick size of 0.0 leaves prices unrounded."""
+function Book(symbol::String, tick_size::Float64)
+    return Book(
+        Dict{Float64, OrderedSet{LimitOrder}}(),
+        Dict{Float64, OrderedSet{LimitOrder}}(),
+        NaN, NaN, symbol, tick_size,
+    )
 end
 
 """

@@ -326,15 +326,15 @@ function main()
     snapshots_name = try ARGS[2] catch e "snapshots_simple_1_1" end
     tick_size = try parse(Float64, ARGS[3]) catch e 0.01 end
     price_levels = try parse(Int64, ARGS[4]) catch e 500 end
-    directory = try ARGS[5] catch e "../results/" end
+    directory = get(ARGS, 5, normpath(@__DIR__, "..", "results"))
     na_val = try ARGS[6] catch e "-9999" end
     time_unit = try parse(Int64, ARGS[7]) catch e 1 end
 
     na_val = parse(Int64, na_val)
 
     # Load the full events data
-    events_input = string(directory, events_name, ".csv")
-    snapshots_input = string(directory, snapshots_name, ".csv")
+    events_input = joinpath(directory, events_name * ".csv")
+    snapshots_input = joinpath(directory, snapshots_name * ".csv")
     
     events = DataFrame(CSV.File(events_input, delim=',', header=false))
     snapshots = DataFrame(CSV.File(snapshots_input, delim=',', header=false))
@@ -381,8 +381,8 @@ function main()
     book = process_book(book, mid_price, price_levels, tick_size)
 
     # Save the LOBSTER version
-    events_output = string(directory, "message", events_name[7:end], "_proc.npy")
-    snapshots_output = string(directory, "orderbook", snapshots_name[10:end], "_proc.npy")
+    events_output = joinpath(directory, "message" * events_name[7:end] * "_proc.npy")
+    snapshots_output = joinpath(directory, "orderbook" * snapshots_name[10:end] * "_proc.npy")
 
     npzwrite(events_output, Matrix(msgs))
     npzwrite(snapshots_output, book)

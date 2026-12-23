@@ -94,13 +94,8 @@ function main()
     end
 
     # Save the network
-    output = string(
-                "../data/nets/",
-                network_type, "_",
-                nodes_n, "_",
-                edges_n, "_",
-                seed, ".csv"
-                )
+    directory = mkpath(normpath(@__DIR__, "..", "data", "nets"))
+    output = joinpath(directory, "$(network_type)_$(nodes_n)_$(edges_n)_$(seed).csv")
     writedlm(output, connections, ',')
 end
 

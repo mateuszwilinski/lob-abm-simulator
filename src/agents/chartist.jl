@@ -1,6 +1,3 @@
-
-import Distributions: Exponential
-
 """
     Chartist(id, limit_rate, market_rate, coeff, sigma, horizon, size, size_sigma)
 

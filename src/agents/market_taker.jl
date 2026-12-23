@@ -1,6 +1,3 @@
-
-import Distributions: Exponential
-
 """
     MarketTaker(id, rate, exit_time, time_sigma, size, chunk, chunk_sigma)
 

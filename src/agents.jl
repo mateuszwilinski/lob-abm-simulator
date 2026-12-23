@@ -1,6 +1,3 @@
-
-import DataStructures: OrderedSet
-
 abstract type Agent end
 
 struct Trader{T <: Integer} <: Agent

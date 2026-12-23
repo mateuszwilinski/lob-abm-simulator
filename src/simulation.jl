@@ -1,6 +1,3 @@
-
-import DataStructures: PriorityQueue, dequeue!, enqueue!
-
 """
     add_new_msgs(messages, new_msgs)
 
@@ -25,8 +22,13 @@ end
 """
     run_simulation(agents, book, messages, params)
 
-Run simulation with "params" over the "book" with given "agents"
-and initial messages up until "end_time".
+Run the agents on `book` using a `DataStructures.PriorityQueue` of messages.
+The agents, book and queue are mutated. Use fresh instances for independent runs.
+
+The parameter dictionary supplies `"initial_time"`, `"end_time"`, `"first_id"`
+(the initial order ID counter), `"fundamental_dynamics"` and `"save_events"`.
+When saving events, set `"snapshots"` and specify `"levels"` if snapshots are enabled.
+The result contains the mid-price series, current time, last ID and any requested recordings.
 """
 function run_simulation(agents::Dict{Int64, Agent}, book::Book,
                         messages::PriorityQueue, params::Dict)
