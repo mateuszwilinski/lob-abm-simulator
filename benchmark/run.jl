@@ -38,19 +38,20 @@ function options(args)
     return parse_args(args, s)
 end
 
-function graph_input(case, dir)
+function graph_input(case, dir; dims=(25, 40))
     rng = Xoshiro(GRAPH_SEED)
     g = if case == "A"
         SimpleGraph(1000)
     elseif case == "B"
-        Networks.extended_lattice(25, 40)
+        Networks.extended_lattice(dims...)
     elseif case == "C"
         erdos_renyi(1000, 4000; rng)
     else
         # Same complete starting graph as scripts/generate_network.jl.
         barabasi_albert(1000, 9, 4; complete=true, rng)
     end
-    @assert nv(g) == 1000 && ne(g) == (case == "A" ? 0 : 4000)
+    nodes = case == "B" ? prod(dims) : 1000
+    @assert nv(g) == nodes && ne(g) == (case == "A" ? 0 : 4 * nodes)
     @assert !is_directed(g) && !has_self_loops(g)
     case == "B" && @assert all(==(8), degree(g))
     path = joinpath(dir, "network_$case.csv")

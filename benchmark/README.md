@@ -74,3 +74,64 @@ sized after closing the files and then discarded.
   cancellations and executions. Scheduler message counts are unavailable
   from the unmodified simulator. Disabled recording cannot supply event counts.
 - `network_<case>.csv` preserves the input. Its SHA-256 digest is in `raw.csv`.
+
+## Controlled measurements and scaling
+
+[CPU, sampled allocation and inference instructions](PROFILING.md) and
+[focused microbenchmarks](MICRO.md) accompany the controlled study. None of
+these entry points run in CI. The original runner above retains its original
+warm-up schedule and CSV schema.
+
+Run one case per fresh process with a new output directory. Set
+`JULIA_LOAD_PATH="@:@stdlib"` and `OPENBLAS_NUM_THREADS=1`. The last argument
+is a positive repetition count or `pilot` for one repetition at the smoke
+horizon. Pilot D separately. Limit each D process to 90 seconds and 1.5 GiB
+RSS, other processes to 300 seconds and 2.5 GiB. Monitor pressure and swap.
+These limits are external to Julia. The local measurement archive includes
+the macOS monitor and the exact sequence of commands.
+
+```sh
+julia --startup-file=no --threads=1 --project=. benchmark/study.jl N2000 results/pilot2000 pilot
+julia --startup-file=no --threads=1 --project=. benchmark/study.jl B results/B 5
+julia --startup-file=no --threads=1 --project=. benchmark/study.jl E results/E 5
+julia --startup-file=no --threads=1 --project=. benchmark/study.jl E10 results/E10 5
+julia --startup-file=no --threads=1 --project=. benchmark/study.jl E10 results/E10r 5
+julia --startup-file=no --threads=1 --project=. benchmark/study.jl E results/Er 5
+```
+
+The standard cases A–F and E10 use the settings above. Ae enables events on
+A's empty graph. The additional points each change one input. Use three
+repetitions for each, reusing B, E and E10 at the shared points.
+
+| Cases | Change |
+| --- | --- |
+| N500, N2000 | B with 20 × 25 or 40 × 50 traders, retaining degree 8 |
+| T36, T144 | B at 36,000 or 144,000 units |
+| Em, E1, E5 | E with only prices, or with events and depth 1 or 5 |
+
+The study saves the resolved config and ordered graph. When `LOB_REFERENCE`
+points to the archived input root, it checks the original graph bytes for
+standard network cases before warm-up. Network size variants generate their
+own graphs. Each process runs the exact workload once for warm-up (rep 0),
+then measures fresh states after full collections. The default experiment
+path runs without an observer. The following tables are appended as work
+finishes. Keep completed rows if a process stops early.
+
+- `times.csv` records per-phase seconds, allocated bytes, allocation counts,
+  GC and compilation seconds. Sum setup, simulation and export per repetition
+  before computing shares and quartiles. The remaining rows time each writer
+  again on that repetition's result, including close. Exclude these from total
+  phase time. File-system cache and GC differences can affect the two passes.
+- `hashes.csv` records stream sizes and SHA-256 outside timers, including
+  warm-up, separate writer measurements and diagnostics. Every subsequent
+  digest must agree with the corresponding warm-up. Compare against the
+  archived pre-change hashes separately. Temporary simulation files are
+  deleted after validation.
+- `activity.csv` comes from one fresh untimed run (rep −1 in the hashes).
+  A private observer in the same simulation loop counts completed actions,
+  enqueues including initialization, dequeues including the horizon cutoff,
+  and maximum queue occupancy. Self and propagated counts classify network
+  order actions by message origin, including attempts blocked by the budget.
+  Events count only recorded activity. A has no event data. Final book and
+  agent state are compared against the uninstrumented warm-up with NaN-aware
+  equality and FIFO order within each price.
