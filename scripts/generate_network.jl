@@ -99,4 +99,6 @@ function main()
     writedlm(output, connections, ',')
 end
 
-main()
+if abspath(PROGRAM_FILE) == @__FILE__
+    main()
+end

@@ -1,0 +1,174 @@
+# Wilinski et al. (2026), DOI 10.1080/14697688.2026.2651768, Table 2.
+# 20 hours with shocks at 180000, 360000 and 540000, inclusive.
+preset = "classification_2026"
+family = "simple"
+seed = 1
+experiment = 1
+tick_size = 0.0
+end_time = 720000
+initial_time = 1
+time_unit = "0.1 seconds"
+save_events = true
+snapshots = false
+levels = 5
+symbol = "ABC"
+fundamental_price = 100.0
+quarter_prices = [70.0, 100.0, 70.0]
+init_volume = 100
+init_size = 1
+init_book_sigma = 4.0
+init_owners = ["Fundamentalist", "Chartist", "NoiseTrader"]
+
+# Groups receive consecutive IDs in file order. Rate fields are mean waiting times.
+
+[[groups]]
+label = "MarketMaker(1)"
+count = 20
+rate = 3000.0
+K = 5
+q = 0.25
+size = 5
+
+[[groups]]
+label = "MarketMaker(2)"
+count = 20
+rate = 30000.0
+K = 10
+q = 0.5
+size = 5
+
+[[groups]]
+label = "MarketMaker(3)"
+count = 20
+rate = 15000.0
+K = 15
+q = 0.25
+size = 5
+
+[[groups]]
+label = "MarketTaker(1)"
+count = 10
+rate = 30000.0
+exit_time = 2000
+time_sigma = 200.0
+size = 100
+chunk = 5
+chunk_sigma = 1.5
+
+[[groups]]
+label = "MarketTaker(2)"
+count = 10
+rate = 45000.0
+exit_time = 1000
+time_sigma = 200.0
+size = 400
+chunk = 5
+chunk_sigma = 1.5
+
+[[groups]]
+label = "MarketTaker(3)"
+count = 10
+rate = 15000.0
+exit_time = 3000
+time_sigma = 200.0
+size = 50
+chunk = 5
+chunk_sigma = 1.5
+
+[[groups]]
+label = "Fundamentalist(1)"
+count = 10
+limit_rate = 20000.0
+market_rate = 10000.0
+coeff = 1.0
+sigma = 0.1
+horizon = 10000
+size = 5
+size_sigma = 1.5
+
+[[groups]]
+label = "Fundamentalist(2)"
+count = 10
+limit_rate = 30000.0
+market_rate = 20000.0
+coeff = 0.5
+sigma = 0.1
+horizon = 20000
+size = 5
+size_sigma = 1.5
+
+[[groups]]
+label = "Fundamentalist(3)"
+count = 10
+limit_rate = 40000.0
+market_rate = 20000.0
+coeff = 0.2
+sigma = 0.1
+horizon = 40000
+size = 5
+size_sigma = 1.5
+
+[[groups]]
+label = "Fundamentalist(4)"
+count = 10
+limit_rate = 20000.0
+market_rate = 10000.0
+coeff = 0.5
+sigma = 0.1
+horizon = 40000
+size = 5
+size_sigma = 1.5
+
+[[groups]]
+label = "Chartist(1)"
+count = 100
+limit_rate = 20000.0
+market_rate = 10000.0
+coeff = 1.0
+sigma = 0.1
+horizon = 10000
+size = 5
+size_sigma = 1.5
+
+[[groups]]
+label = "Chartist(2)"
+count = 100
+limit_rate = 40000.0
+market_rate = 20000.0
+coeff = 0.5
+sigma = 0.1
+horizon = 40000
+size = 5
+size_sigma = 1.5
+
+[[groups]]
+label = "Chartist(3)"
+count = 100
+limit_rate = 20000.0
+market_rate = 10000.0
+coeff = -1.0
+sigma = 0.1
+horizon = 10000
+size = 5
+size_sigma = 1.5
+
+[[groups]]
+label = "Chartist(4)"
+count = 100
+limit_rate = 40000.0
+market_rate = 20000.0
+coeff = -0.5
+sigma = 0.1
+horizon = 40000
+size = 5
+size_sigma = 1.5
+
+[[groups]]
+label = "NoiseTrader(1)"
+count = 1060
+limit_rate = 20000.0
+market_rate = 10000.0
+cancel_rate = 60000.0
+sigma = 1.0
+size = 5
+size_sigma = 1.5

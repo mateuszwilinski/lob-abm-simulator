@@ -84,6 +84,30 @@ a smaller horizon than the research defaults. The default horizon is 36,000,000
 for the heterogeneous experiment and 360,000 for the network experiment.
 Recording full runs can require substantial memory and disk space.
 
+The [presets](experiments/configs/) are complete TOML files. Use `--config PATH`
+to select one. Only explicit CLI options override its values. Keep integer
+fields as integers and floating-point fields as decimals. Agent IDs follow
+`[[groups]]` order, with consecutive IDs starting at 1. Group labels connect
+population flags to their groups even if the file is reordered. The Julia
+constructors and validation rules live in [config.jl](experiments/config.jl).
+Parameters named `rate` or ending in `_rate` are exponential **mean waiting
+times** in the stated time unit. The original presets use simulation units.
+
+The drivers can be included without running them. For programmatic runs,
+include [Experiments.jl](experiments/Experiments.jl) and use the same path
+as the command line and [desktop benchmarks](benchmark/README.md).
+
+```julia
+include("experiments/Experiments.jl")
+cfg = Experiments.resolve(:simple, ["--seed", "17", "-e", "4000", "-s"]).config
+state = Experiments.setup(cfg)
+result = Experiments.simulate(state)
+```
+
+Call `setup` afresh for each run, immediately followed by `simulate`. Setup
+seeds Julia's random stream just before filling the initial book. Each network
+run constructs a fresh budget shared by its own agents.
+
 ### Heterogeneous population
 
 ```sh
@@ -92,9 +116,43 @@ julia --project=. experiments/run_simple_abm.jl --end_time 4000 --tick_size 0.01
 
 Use a horizon divisible by four and at least eight. The existing price schedule
 changes at quarter intervals, and the script prints the final six mid-prices.
-See [simple_abm_params.jl](experiments/configs/simple_abm_params.jl) for the
+See [simple.toml](experiments/configs/simple.toml) for the
 strategy variants. Population sizes can be changed with flags such as `--mm1`,
 `--mt1`, `--fund1`, `--chart1` and `--nois1`.
+
+### Published classification setting
+
+```sh
+julia --project=. experiments/run_simple_abm.jl --config experiments/configs/classification_2026.toml --seed 17 --run-dir results/classification-17
+```
+
+[Classification 2026](experiments/configs/classification_2026.toml) follows
+[Wilinski et al. (2026)](https://doi.org/10.1080/14697688.2026.2651768),
+§§2.1–2.2, Eq. (3), §3 and Table 2. This targets setup compatibility.
+Exact regeneration of the published trajectories is unverified.
+
+- The 15 groups contain 1,590 traders in one asset without social links or
+  budget constraints. The fastest fundamentalist group has 10 agents,
+  consistent with the total and Table 2. The printed zero on p. 883 appears
+  to be a typo.
+- The horizon is 720,000 steps of 0.1 seconds (20 hours). The fundamental
+  value starts at 100 and changes to 70, 100 and 70 starting at indices
+  180,000, 360,000 and 540,000. Changing `--end_time` moves the switches.
+- The preset stores the historical time parameters explicitly. Waiting times,
+  horizons, market-taker chunk intervals and interval standard deviations are
+  1/100 of the current heterogeneous values. Changing only the current horizon
+  to 720,000 would leave all chartists inactive.
+- Repository conventions supply the initial book. The default has 100 one-unit
+  orders around 100 with price SD 4 and unrounded prices. The TOML fields
+  `init_volume`, `init_size`, `fundamental_price`, `init_book_sigma` and
+  `tick_size` control these choices. Use `init_owners` to select a subset
+  of the three default owner families (chartists, fundamentalists and
+  noise traders). Mid-prices and events are saved by
+  default. Add `-p` for snapshots.
+
+The raw events retain their order and original IDs. The paper's additional
+noise settings combine histories after simulation. The 40-run campaign,
+identity merging, feature construction and statistical analyses are separate.
 
 ### Network population
 
@@ -112,8 +170,41 @@ path. Provide one undirected edge per line as `i,j,weight` without a header,
 using agent IDs from 1 through `--agents`. The default network is
 `erdos_renyi_1000_4000_1` with 1,000 agents. The generator's filename omits
 the edge weight, so preserve the input file when comparing different weights.
-See [net_abm_params.jl](experiments/configs/net_abm_params.jl) for the
-`default`, `active` and `budget` settings.
+The `--setting` choices are [default](experiments/configs/net_default.toml),
+[active](experiments/configs/net_active.toml) and [budget](experiments/configs/net_budget.toml).
+With `--config`, an explicit `--setting` replaces the group's strategy parameters
+and starting budget. Its count stays as configured unless `--agents` is given.
+The TOML `net` path resolves relative to its file. Supply `graph_seed` as an
+integer if known. An explicit `--net` replaces the graph and clears its old
+provenance. Each row connects distinct IDs with a probability in [0, 1].
+
+### Structured runs and replay
+
+Use `--run-dir` with a **new** directory. It is mutually exclusive with
+`--dir`. The following example makes a small ring without modifying data/nets.
+
+```sh
+mkdir -p results
+printf '1,2,0.25\n2,3,0.25\n3,4,0.25\n4,1,0.25\n' > results/ring-example.csv
+julia --project=. experiments/run_net_abm.jl --net "$PWD/results/ring-example.csv" --agents 4 --setting active --seed 17 -e 4000 -s -p --run-dir results/ring-17
+julia --project=. experiments/run_net_abm.jl --config results/ring-17/config.toml --run-dir results/ring-replay
+for f in mid_net_17_1.csv events_net_17_1.csv snapshots_net_17_1.csv; do
+    cmp "results/ring-17/$f" "results/ring-replay/$f"
+done
+```
+
+Each directory contains the resolved `config.toml`, an ordered `groups.toml`
+mapping of labels to ID ranges, and `metadata.toml`. A network run also
+archives the input bytes as `network.csv`. The saved configuration points
+to that file and checks its SHA-256 digest. Edge order affects the simulation.
+Keep the whole directory together. For a heterogeneous replay, pass the saved
+configuration to `run_simple_abm.jl` with a fresh `--run-dir`.
+
+Only `status = "complete"` denotes a finished run. Treat missing metadata,
+`running` after interruption or `failed` as incomplete. Metadata records the
+requested overrides, version and platform, Git state when available, manifest
+hash, counts, elapsed seconds, file sizes and checksums. Compare deterministic
+CSVs only. Timestamps, paths, compilation and elapsed times can differ.
 
 ### Results
 
@@ -133,7 +224,17 @@ Event types are 0 for market orders, 1 for limit orders, 2 for modifications,
 3 for cancellations and 4 for executions. Direction is −1 for buy and +1 for
 sell. Incoming orders are recorded after matching, so their recorded size is
 the remainder. Execution rows give the executed size. Snapshot depth defaults
-to five levels. The current snapshot writer requires at least one recorded event.
+to five levels. Drivers create an empty snapshot CSV for an empty event stream.
+
+For the recording review in stage 1.6, submitted size reconstruction requires
+joining all execution rows to the incoming order's remainder. Execution rows
+identify the passive order and agent and carry the crossing IDs. A single
+submission row cannot identify all counterparties. Seeded orders lack submission
+rows, and modification records omit the previous size. Full histories require
+initial-state information and ordered updates. The legacy
+[feature script](scripts/compute_features.jl) expects separate semicolon-delimited
+orders, cancellations, trades and mid-price files under `../plots/results`.
+It cannot directly consume the current event stream.
 
 ## Testing
 
@@ -141,8 +242,9 @@ to five levels. The current snapshot writer requires at least one recorded event
 julia --project=. -e 'using Pkg; Pkg.test()'
 ```
 
-The suite checks matching and market-taker behavior and runs two short,
-seeded simulations without external datasets or persistent output. To exclude
+The suite checks matching, agents, experiment validation, structured replay,
+fresh processes, recording independence and the classification setup. It
+needs no external datasets or persistent output. To exclude
 global Julia environments on macOS or Linux, set `JULIA_LOAD_PATH="@:@stdlib"`
 and start Julia with `--startup-file=no`.
 
@@ -156,6 +258,7 @@ and start Julia with `--startup-file=no`.
 - [scripts/](scripts/) contains network generation, CSV, HDF5 and NumPy
   conversion tools. The legacy feature script expects separate historical inputs.
 - [test/](test/) contains the [test runner](test/runtests.jl) and component tests.
+- [benchmark/](benchmark/README.md) contains the opt-in desktop measurements.
 - `Project.toml` declares dependencies and compatibility. `Manifest.toml`
   records the resolved versions.
 
@@ -169,9 +272,14 @@ The two experiments accompany preprints by Mateusz Wilinski and Juho Kanniainen.
 If you find this repository useful, please also cite the following article.
 
 ```bibtex
-@article{wilinski2025classifying,
-  title={Classifying and Clustering Trading Agents},
+@article{wilinski2026classifying,
+  title={Classifying and clustering trading agents},
   author={Wilinski, Mateusz and Goel, Anubha and Iosifidis, Alexandros and Kanniainen, Juho},
+  journal={Quantitative Finance},
+  year={2026},
+  volume={26},
+  pages={879--901},
+  doi={10.1080/14697688.2026.2651768}
 }
 ```
 

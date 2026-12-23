@@ -1,0 +1,33 @@
+preset = "net_active"
+family = "net"
+seed = 1
+experiment = 1
+tick_size = 0.0
+end_time = 360000
+initial_time = 1
+time_unit = "simulation units"
+save_events = false
+snapshots = false
+levels = 5
+symbol = "ABC"
+fundamental_price = 100.0
+quarter_prices = []
+init_volume = 100
+init_size = 1
+init_book_sigma = 4.0
+net = "../../data/nets/erdos_renyi_1000_4000_1.csv"
+
+# Groups receive consecutive IDs in file order. Rate fields are mean waiting times.
+
+[[groups]]
+label = "NetTrader"
+count = 1000
+info_rate = 1000.0
+limit_rate = 500.0
+market_rate = 2000.0
+cancel_rate = 40000.0
+sigma = 2.0
+size = 5
+size_sigma = 1.5
+shares = 100
+money = 10000.0
