@@ -1,11 +1,8 @@
-
-import Distributions: Exponential
-
 """
-    NetTrader(id, limit_rate, market_rate, cancel_rate, sigma, size, size_sigma)
+    NetTrader(id, info_rate, limit_rate, market_rate, cancel_rate, sigma, size, size_sigma, budget)
 
 Create a Net Trader agent with given parameters and both empty dictionary of orders
-and empty vector of neighbors.
+and empty vector of neighbors. The agent holds the supplied mutable `Budget` by reference.
 """
 function NetTrader(
     id::T,

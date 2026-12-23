@@ -1,19 +1,10 @@
-
-using DelimitedFiles
-using Statistics
+using LOBABMSimulator
 using ArgParse
-
+using DataStructures: OrderedSet, PriorityQueue
+using DelimitedFiles: writedlm
 import Random
 
-include("../src/orders.jl")
-include("../src/books.jl")
-include("../src/market_state.jl")
-include("../src/agents/budget.jl")
-include("../src/agents.jl")
-include("../src/saving_data.jl")
-include("../src/handling_order.jl")
-include("../src/changing_order.jl")
-include("../src/simulation.jl")
+include("configs/agents.jl")
 include("configs/net_abm_params.jl")
 
 """
@@ -55,13 +46,13 @@ function parse_commandline()
             arg_type = Int
             default = 1000
         "--net"
-            help = "file name of the network to use"
+            help = "network name in data/nets or absolute CSV path"
             arg_type = String
             default = "erdos_renyi_1000_4000_1"
         "--dir"
             help = "directory to save results"
             arg_type = String
-            default = "../results/"
+            default = normpath(@__DIR__, "..", "results")
         "--setting"
             help = "agents parameters setting"
             arg_type = String
@@ -73,7 +64,7 @@ end
 """
     main()
 
-Build and run simulation with market makers and noise agents.
+Run the network trading experiment.
 """
 function main()
     # Set simulation parameters
@@ -103,21 +94,14 @@ function main()
     agents_counts = [args["agents"]]
     agents_names = collect(keys(agents_params[args["setting"]]))
     agents = initiate_agents(agents_params[args["setting"]], agents_counts, agents_names)
-    n_agents = sum(values(agents_counts))
-    agents_net = read_network(string("../data/nets/", args["net"], ".csv"))
+    network = args["net"]
+    filename = endswith(network, ".csv") ? network : network * ".csv"
+    agents_net = read_network(normpath(@__DIR__, "..", "data", "nets", filename))
     connect_agents!(agents, agents_net)
 
     # Initiate order book
     Random.seed!(seed)
-    book = Book(
-        Dict{Float64, OrderedSet{LimitOrder}}(),
-        Dict{Float64, OrderedSet{LimitOrder}}(),
-        NaN,
-        NaN,
-        "ABC",
-        params["tick_size"]
-    )
-    
+    book = Book("ABC", params["tick_size"])
     fill_book!(book, agents, params)
     params["first_id"] = params["init_volume"] + 1
 
@@ -126,17 +110,18 @@ function main()
     simulation_outcome = run_simulation(agents, book, messages, params)
     
     # Save results
+    directory = mkpath(args["dir"])
     mid_price = zeros(simulation_outcome["current_time"])
     for k in keys(simulation_outcome["mid_price"])
         mid_price[k] = simulation_outcome["mid_price"][k]
     end
-    writedlm(string(args["dir"], "mid_net_", seed, "_", experiment, ".csv"), mid_price, ";")
+    writedlm(joinpath(directory, "mid_net_$(seed)_$(experiment).csv"), mid_price, ";")
     if params["snapshots"]
-        filename = string(args["dir"], "snapshots_net_", seed, "_", experiment, ".csv")
+        filename = joinpath(directory, "snapshots_net_$(seed)_$(experiment).csv")
         save_snapshots_to_csv(simulation_outcome["snapshots"], filename)
     end
     if params["save_events"]
-        filename = string(args["dir"], "events_net_", seed, "_", experiment, ".csv")
+        filename = joinpath(directory, "events_net_$(seed)_$(experiment).csv")
         save_events_to_csv(simulation_outcome["events"], filename)
     end
 end

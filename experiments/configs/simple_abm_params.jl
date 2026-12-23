@@ -24,35 +24,6 @@ agents_names = ["MarketMaker(1)", "MarketMaker(2)", "MarketMaker(3)",
                 "NoiseTrader(1)"]
 
 """
-    init_agent(agent_name, id, params)
-
-Initialise an agent with given name, id and parameters.
-"""
-function init_agent(agent_name::String, id::Int64, params::Tuple)
-    agent = getfield(Main, Symbol(agent_name))(id, params...)
-    return agent
-end
-
-"""
-    initiate_agents(agents_params, agents_counts, agents_names)
-
-Initialise agents with given parameters and numbers, using names to conect the two and maintain order.
-"""
-function initiate_agents(agents_params::Dict, agents_counts::Vector{Int64}, agents_names::Vector{String})
-    agents = Dict{Int64, Agent}()
-
-    first_i = 1
-    for (j, name) in enumerate(agents_names)
-        params = agents_params[name]
-        for i in first_i:(first_i + agents_counts[j] - 1)
-            agents[i] = init_agent(name[1:(end-3)], i, params)
-        end
-        first_i += agents_counts[j]
-    end
-    return agents
-end
-
-"""
     fill_book!(book, agents, params)
 
 Fill the order book with initial orders.

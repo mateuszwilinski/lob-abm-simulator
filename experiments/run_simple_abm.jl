@@ -1,19 +1,10 @@
-
-using DelimitedFiles
-using Statistics
+using LOBABMSimulator
 using ArgParse
-
+using DataStructures: OrderedSet, PriorityQueue
+using DelimitedFiles: writedlm
 import Random
 
-include("../src/orders.jl")
-include("../src/books.jl")
-include("../src/market_state.jl")
-include("../src/agents/budget.jl")
-include("../src/agents.jl")
-include("../src/saving_data.jl")
-include("../src/handling_order.jl")
-include("../src/changing_order.jl")
-include("../src/simulation.jl")
+include("configs/agents.jl")
 include("configs/simple_abm_params.jl")
 
 """
@@ -113,7 +104,7 @@ function parse_commandline()
         "--dir"
             help = "directory to save results"
             arg_type = String
-            default = "../results/"
+            default = normpath(@__DIR__, "..", "results")
     end
     return parse_args(s)
 end
@@ -121,7 +112,7 @@ end
 """
     main()
 
-Build and run simulation with market makers and noise agents.
+Run the heterogeneous trading experiment.
 """
 function main()
     # Set simulation parameters
@@ -159,19 +150,10 @@ function main()
         args["nois1"]
     ]
     agents = initiate_agents(agents_params, agents_counts, agents_names)
-    n_agents = sum(values(agents_counts))
 
     # Initiate order book
     Random.seed!(seed)
-    book = Book(
-        Dict{Float64, OrderedSet{LimitOrder}}(),
-        Dict{Float64, OrderedSet{LimitOrder}}(),
-        NaN,
-        NaN,
-        "ABC",
-        params["tick_size"]
-    )
-
+    book = Book("ABC", params["tick_size"])
     fill_book!(book, agents, agents_counts, params)
     params["first_id"] = params["init_volume"] + 1
 
@@ -180,17 +162,18 @@ function main()
     simulation_outcome = run_simulation(agents, book, messages, params)
     
     # Save results
+    directory = mkpath(args["dir"])
     mid_price = zeros(simulation_outcome["current_time"])
     for k in keys(simulation_outcome["mid_price"])
         mid_price[k] = simulation_outcome["mid_price"][k]
     end
-    writedlm(string(args["dir"], "mid_simple_", seed, "_", experiment, ".csv"), mid_price, ";")
+    writedlm(joinpath(directory, "mid_simple_$(seed)_$(experiment).csv"), mid_price, ";")
     if params["snapshots"]
-        filename = string(args["dir"], "snapshots_simple_", seed, "_", experiment, ".csv")
+        filename = joinpath(directory, "snapshots_simple_$(seed)_$(experiment).csv")
         save_snapshots_to_csv(simulation_outcome["snapshots"], filename)
     end
     if params["save_events"]
-        filename = string(args["dir"], "events_simple_", seed, "_", experiment, ".csv")
+        filename = joinpath(directory, "events_simple_$(seed)_$(experiment).csv")
         save_events_to_csv(simulation_outcome["events"], filename)
     end
     println(mid_price[(end-5):end])

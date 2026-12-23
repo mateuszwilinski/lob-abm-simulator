@@ -1,6 +1,3 @@
-
-using StaticArrays
-
 # Structure for snapshots
 struct Snapshot{N}
     ask_prices::SVector{N, Float64}
@@ -21,7 +18,7 @@ end
 """
     take_snapshot(book, levels)
 
-Return snapshot of five best levels of the current limit order book state.
+Return a snapshot of the requested number of best price levels on each side.
 """
 function take_snapshot(book::Book, levels::Int64)
     # Use MVector (mutable static vector) during building

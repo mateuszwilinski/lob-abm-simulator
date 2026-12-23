@@ -1,6 +1,3 @@
-
-import Distributions: Exponential
-
 """
     MarketMaker(id, rate, K, q, size)
 
