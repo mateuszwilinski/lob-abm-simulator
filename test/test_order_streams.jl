@@ -36,8 +36,20 @@ include("matching/checks.jl")
             s = seeded(buy)
             passive, own = buy ? (s.book.asks, s.book.bids) : (s.book.bids, s.book.asks)
             before = M.final_state(s)
+            if price == 102
+                originals = [s.agents[1].orders[41], s.agents[2].orders[7], s.agents[3].orders[50]]
+                @test get_size.(originals) == [2, 3, 4]
+            end
             request = price == 0 ? market(81, 5, buy, qty) : limit(81, 5, buy, p(price), qty)
             out = M.step!(s, request)
+            if price == 102
+                @test get_size.(originals) == [0, 0, 3]
+                @test !haskey(passive, p(101))
+                @test !haskey(s.agents[1].orders, 41)
+                @test !haskey(s.agents[2].orders, 7)
+                @test only(passive[p(102)]).size === originals[3].size
+                @test s.agents[3].orders[50].size === originals[3].size
+            end
             @test [(m["order_id"], m["exec_size"]) for m in out.msgs] == fills
             @test out.remainder == remainder
             @test line(passive, p(101)) == filter(x -> last(x)>0, [(41,1,a), (7,2,b)])
