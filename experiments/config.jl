@@ -26,6 +26,8 @@ function arguments(kind, argv)
     @add_arg_table! s begin
         "--config"
             help = "TOML preset or saved config.toml"
+        "--replay"
+            help = "verify and reproduce a complete structured run in a new --run-dir"
         "--run-dir"
             help = "new structured run directory (instead of --dir)"
         "--dir"
@@ -102,8 +104,8 @@ function validate(cfg, kind)
     else
         fields["init_owners"] = Vector
     end
+    get(cfg, "family", nothing) == String(kind) || throw(ArgumentError("Expected a $kind preset"))
     check_fields(cfg, fields, "config")
-    cfg["family"] == String(kind) || throw(ArgumentError("Expected a $kind preset"))
     cfg["initial_time"] == 1 || throw(ArgumentError("initial_time must be 1"))
     for k in ("levels", "end_time", "fundamental_price", "init_size")
         cfg[k] > 0 || throw(ArgumentError("$k must be positive"))
@@ -168,20 +170,24 @@ end
 """Read a complete preset, then apply only options actually present on the command line."""
 function resolve(kind, argv=String[])
     args = arguments(kind, argv)
-    haskey(args, "dir") && haskey(args, "run-dir") && throw(ArgumentError("Choose --dir or --run-dir"))
-    default = kind == :net ? network_preset(get(args, "setting", "default")) : joinpath(PRESETS, "simple.toml")
-    source = abspath(get(args, "config", default))
-    isfile(source) || throw(ArgumentError("Missing config file $source"))
-    record = joinpath(dirname(source), "metadata.toml")
-    if basename(source) == "config.toml" && isfile(record)
-        metadata = TOML.parsefile(record)
-        get(metadata, "status", "") == "complete" ||
-            throw(ArgumentError("Cannot replay an incomplete run at $(dirname(source))"))
-        checksum(source) == metadata["files"]["config.toml"]["sha256"] ||
-            throw(ArgumentError("Saved configuration checksum mismatch at $source"))
+    strict = haskey(args, "replay")
+    if strict
+        haskey(args, "run-dir") && length(args) == 2 ||
+            throw(ArgumentError("Use --replay SOURCE_RUN --run-dir NEW_RUN without other options"))
+        source = abspath(args["replay"], "config.toml")
+    else
+        haskey(args, "dir") && haskey(args, "run-dir") && throw(ArgumentError("Choose --dir or --run-dir"))
+        default = kind == :net ? network_preset(get(args, "setting", "default")) : joinpath(PRESETS, "simple.toml")
+        source = abspath(get(args, "config", default))
     end
+    isfile(source) || throw(ArgumentError("Missing config file $source"))
+    dir = abspath(get(args, "run-dir", get(args, "dir", joinpath(ROOT, "results"))))
+    saved = basename(source) == "config.toml" &&
+        any(name -> isfile(joinpath(dirname(source), name)), ("metadata.toml", "groups.toml"))
+    metadata = strict || saved ? saved_metadata(source) : nothing
     cfg = TOML.parsefile(source)
     validate(cfg, kind)
+    replay = strict ? replay_inputs(dirname(source), dir, cfg, metadata) : nothing
     if kind == :net
         if haskey(args, "config") && haskey(args, "setting")
             group = only(TOML.parsefile(default)["groups"])
@@ -208,6 +214,5 @@ function resolve(kind, argv=String[])
         cfg["groups"][idx]["count"] = args[flag]
     end
     validate(cfg, kind)
-    dir = get(args, "run-dir", get(args, "dir", joinpath(ROOT, "results")))
-    return (; config=cfg, dir=abspath(dir), structured=haskey(args, "run-dir"), source, overrides=args)
+    return (; config=cfg, dir, structured=haskey(args, "run-dir"), source, overrides=args, replay)
 end

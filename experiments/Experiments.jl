@@ -31,7 +31,7 @@ function connect!(agents, cfg)
     if haskey(cfg, "network_sha256")
         checksum(path) == cfg["network_sha256"] || throw(ArgumentError("Network checksum mismatch at $path"))
     end
-    edges = 0
+    first_row = Dict{Tuple{Int,Int},Int}()
     for (row, line) in enumerate(eachline(path))
         fields = split(line, ',')
         length(fields) == 3 || throw(ArgumentError("$path:$row expected i,j,weight"))
@@ -40,11 +40,15 @@ function connect!(agents, cfg)
         haskey(agents, i) && haskey(agents, j) && i != j ||
             throw(ArgumentError("$path:$row invalid endpoints $i,$j for $(length(agents)) agents"))
         w !== nothing && 0 <= w <= 1 || throw(ArgumentError("$path:$row expected probability in [0,1]"))
+        pair = minmax(i, j)
+        if haskey(first_row, pair)
+            throw(ArgumentError("$path:$row duplicate undirected edge $pair, first seen at row $(first_row[pair])"))
+        end
+        first_row[pair] = row
         push!(agents[i].neighbors, (j, w))
         push!(agents[j].neighbors, (i, w))
-        edges += 1
     end
-    return edges
+    return length(first_row)
 end
 
 function fill_book!(book, agents, cfg)
@@ -89,17 +93,33 @@ end
 
 simulate(state) = run_simulation(state.agents, state.book, state.messages, state.params)
 
-function export_csv(cfg, result, dir)
-    mkpath(dir)
+function csv_names(cfg)
     suffix = "$(cfg["family"])_$(cfg["seed"])_$(cfg["experiment"]).csv"
-    writedlm(joinpath(dir, "mid_$suffix"), result["mid_price"], ";")
-    if cfg["snapshots"]
-        file = joinpath(dir, "snapshots_$suffix")
+    names = Dict("mid" => "mid_$suffix")
+    cfg["snapshots"] && (names["snapshots"] = "snapshots_$suffix")
+    cfg["save_events"] && (names["events"] = "events_$suffix")
+    return names
+end
+
+function write_csv(stream, result, file)
+    if stream === :mid
+        writedlm(file, result["mid_price"], ";")
+    elseif stream === :snapshots
         # No first row from which the original writer could infer a depth.
         isempty(result["snapshots"]) ? write(file, "") : save_snapshots_to_csv(result["snapshots"], file)
+    elseif stream === :events
+        save_events_to_csv(result["events"], file)
+    else
+        throw(ArgumentError("Unknown stream $stream"))
     end
-    if cfg["save_events"]
-        save_events_to_csv(result["events"], joinpath(dir, "events_$suffix"))
+    return nothing
+end
+
+function export_csv(cfg, result, dir)
+    mkpath(dir)
+    names = csv_names(cfg)
+    for stream in ("mid", "snapshots", "events")
+        haskey(names, stream) && write_csv(Symbol(stream), result, joinpath(dir, names[stream]))
     end
     return nothing
 end

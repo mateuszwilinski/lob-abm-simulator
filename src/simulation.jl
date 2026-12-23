@@ -32,6 +32,12 @@ The result contains the mid-price series, current time, last ID and any requeste
 """
 function run_simulation(agents::Dict{Int64, Agent}, book::Book,
                         messages::PriorityQueue, params::Dict)
+    return _run_simulation(agents, book, messages, params, nothing)
+end
+
+# The private observer is specialized away for ordinary runs. Only completed
+# actions count as processed, including those returning no new messages.
+function _run_simulation(agents, book, messages, params, observer)
     # initiate simulation state dictionary
     simulation = Dict()
     simulation["mid_price"] = fill(NaN, params["end_time"])
@@ -50,6 +56,7 @@ function run_simulation(agents::Dict{Int64, Agent}, book::Book,
         add_new_msgs!(messages, new_msgs)
     end
 
+    observer === nothing || observer(:initial, nothing, length(messages), length(messages))
     # start simulation
     while !isempty(messages) & (simulation["current_time"] < params["end_time"])
         # get the next message
@@ -61,6 +68,7 @@ function run_simulation(agents::Dict{Int64, Agent}, book::Book,
             if msg["activation_time"] > params["end_time"]
                 fill_mid_price!(simulation, params["end_time"], book)
                 simulation["current_time"] = params["end_time"]
+                observer === nothing || observer(:cutoff, msg, 0, length(messages))
                 break
             end
             # update mid price and current time
@@ -74,6 +82,7 @@ function run_simulation(agents::Dict{Int64, Agent}, book::Book,
         agent = agents[msg["recipient"]]
         new_msgs = action!(agent, book, agents, params, simulation, msg)
         add_new_msgs!(messages, new_msgs)
+        observer === nothing || observer(:processed, msg, length(new_msgs), length(messages))
     end
     # make sure that the last message is included
     fill_mid_price!(simulation, params["end_time"], book)

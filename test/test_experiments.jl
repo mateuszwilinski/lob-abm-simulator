@@ -62,6 +62,25 @@ end
     end
 end
 
+@testset "Simple undirected network in file order" begin
+    mktempdir() do dir
+        path = joinpath(dir, "edges.csv")
+        cfg = Experiments.resolve(:net, ["--net", path, "--agents", "4", "-e", "4000"]).config
+        for duplicate in ("3,2,0.2", "2,3,0.2", "3,2,0.3", "2,3,0.3")
+            write(path, "4,1,1.0\n3,2,0.2\n1,2,0.25\n$duplicate\n")
+            @test_throws ArgumentError("$path:4 duplicate undirected edge (2, 3), first seen at row 2") Experiments.setup(cfg)
+        end
+        write(path, "3,2,0.2\n2,1,0.25\n4,2,0.5\n1,3,0.75\n")
+        state = Experiments.setup(cfg)
+        @test state.edges == 4
+        @test state.agents[2].neighbors == [(3,0.2), (1,0.25), (4,0.5)]
+        @test state.agents[3].neighbors == [(2,0.2), (1,0.75)]
+        write(path, "")
+        state = Experiments.setup(cfg)
+        @test state.edges == 0 && all(a -> isempty(a.neighbors), values(state.agents))
+    end
+end
+
 @testset "Legacy output and structured replay" begin
     mktempdir() do tmp
         graph = joinpath(tmp, "input.csv")

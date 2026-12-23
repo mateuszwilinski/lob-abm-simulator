@@ -14,6 +14,8 @@ using .SimpleABM: Experiments
     include("test_agents.jl")
     include("test_integration.jl")
     include("test_experiments.jl")
+    include("test_replay.jl")
     include("test_classification.jl")
     include("test_reproducibility.jl")
+    include("test_diagnostics.jl")
 end

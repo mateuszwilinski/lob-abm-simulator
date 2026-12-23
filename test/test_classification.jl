@@ -1,3 +1,8 @@
+function short_classification()
+    path = joinpath(@__DIR__, "..", "experiments", "configs", "classification_2026.toml")
+    return Experiments.resolve(:simple, ["--config", path, "--seed", "17", "-e", "60000"]).config
+end
+
 @testset "Published classification and 1.1a heterogeneous presets" begin
     # Independent reference, in constructor order after the ID (Table 2).
     expected = Tuple[
@@ -75,8 +80,7 @@
     end
 
     # A shorter workload moves the quarter shocks but reaches both chartist horizons.
-    short = Experiments.resolve(:simple, ["--config", path, "--seed", "17", "-e", "60000"]).config
-    result = Experiments.simulate(Experiments.setup(short))
+    result = Experiments.simulate(Experiments.setup(short_classification()))
     @test result["current_time"] == 60_000
     for (_, ids, model, _) in expected
         model === Chartist || continue
