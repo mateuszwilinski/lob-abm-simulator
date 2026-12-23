@@ -2,9 +2,18 @@ using Test
 using Random
 using DataStructures: PriorityQueue
 using LOBABMSimulator
+using TOML, SHA
+
+# Both drivers can coexist without parsing ARGS or launching a simulation.
+include("../experiments/run_simple_abm.jl")
+include("../experiments/run_net_abm.jl")
+using .SimpleABM: Experiments
 
 @testset verbose = true "LOBABMSimulator" begin
     include("test_matching.jl")
     include("test_agents.jl")
     include("test_integration.jl")
+    include("test_experiments.jl")
+    include("test_classification.jl")
+    include("test_reproducibility.jl")
 end

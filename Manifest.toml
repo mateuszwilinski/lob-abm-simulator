@@ -2,7 +2,7 @@
 
 julia_version = "1.12.4"
 manifest_format = "2.0"
-project_hash = "72cfa028a1dd6ab89e035eb9ccfddc34aae55897"
+project_hash = "69ee2a7f20ebd60973692a928ce8946a91f6748b"
 
 [[deps.Accessors]]
 deps = ["CompositionsBase", "ConstructionBase", "Dates", "InverseFunctions", "MacroTools"]
@@ -344,7 +344,7 @@ uuid = "ac6e5ff7-fb65-4e79-a425-ec3bc9c03011"
 version = "1.12.0"
 
 [[deps.LOBABMSimulator]]
-deps = ["ArgParse", "CSV", "DataFrames", "DataStructures", "DelimitedFiles", "Distributions", "Graphs", "HDF5", "NPZ", "Random", "StaticArrays", "Statistics", "Tables"]
+deps = ["ArgParse", "CSV", "DataFrames", "DataStructures", "Dates", "DelimitedFiles", "Distributions", "Graphs", "HDF5", "NPZ", "Random", "SHA", "StaticArrays", "Statistics", "TOML", "Tables"]
 path = "."
 uuid = "09af3817-68f5-4acd-afee-cd5ab48862c6"
 version = "0.1.0"
