@@ -13,6 +13,7 @@ function pass_order!(book::Book, order::Order, agents::Dict{Int64, Agent}, sim::
     # remove the matched orders from the agent's orders
     remove_matched_orders!(msgs, agents)
     register_id!(book, order.id)
+    book.seeding = false
 
     # decide what to do with the remaining order
     if get_size(order) > 0
@@ -34,27 +35,31 @@ end
 """
     seed_order!(book, order, agents; update_quotes=true)
 
-Register one initial limit order without matching or recording. For a batch
-use `update_quotes=false` and refresh both quotes before any book operation.
+Register one initial limit without matching or recording. Reject locks and
+crosses. The legacy `update_quotes` keyword is accepted for batches. Both
+quotes stay current after each insertion. Seeding ends when trading starts.
 """
 function seed_order!(book::Book, order::Order, agents::Dict{Int,Agent}; update_quotes::Bool=true)
     order isa LimitOrder || throw(ArgumentError("Seed must be a limit order"))
     owner = check_new_order!(book, order, agents)
+    book.seeding || throw(ArgumentError("Seeding is closed for this book"))
+    (order.is_bid ? order.price >= book.best_ask : order.price <= book.best_bid) &&
+        throw(ArgumentError("Locked or crossed initial book at seed $(order.id)"))
     register_id!(book, order.id)
-    remaining_order!(order, owner, book, update_quotes)
+    remaining_order!(order, owner, book)
 end
 
 # Internal insertion for a validated seed or accepted limit remainder.
-function remaining_order!(order::LimitOrder, agent::Agent, book::Book, update_quotes=true)
+function remaining_order!(order::LimitOrder, agent::Agent, book::Book)
     if order.is_bid
         place_order!(book.bids, order)
-        if update_quotes && !(order.price <= book.best_bid)  # includes an empty side
-            update_best_bid!(book)
+        if isnan(book.best_bid) || order.price > book.best_bid
+            book.best_bid = order.price
         end
     else
         place_order!(book.asks, order)
-        if update_quotes && !(order.price >= book.best_ask)
-            update_best_ask!(book)
+        if isnan(book.best_ask) || order.price < book.best_ask
+            book.best_ask = order.price
         end
     end
     push!(book.live_sizes, order.size)

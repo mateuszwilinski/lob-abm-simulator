@@ -101,8 +101,8 @@ function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
         if isnan(price)
             price = params["fundamental_dynamics"][simulation["current_time"]]
         end
-        price += randn() * agent.sigma
-        price = round_to_tick(price, book.tick_size)  # TODO: not most elegent, but should work
+        raw_price = price + randn() * agent.sigma
+        price = proposal_price(book, raw_price, agent.id, (simulation, params))
         if isnothing(msg["info"])  # TODO: if the side is known, it should affect the price (?)
             push!(msgs, self_msg(msg, agent.limit_rate))
             side = rand(Bool)
@@ -113,8 +113,7 @@ function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
         if order_size >= 1
             msg["is_bid"] = side
             append!(msgs, msgs_to_neigbors(agent, msg))
-            order = LimitOrder(price, order_size, side, id, agent.id, book.symbol;
-                               tick_size=book.tick_size)
+            order = LimitOrder(price, order_size, side, id, agent.id, book.symbol)
             matching_msgs = pass_order!(book, order, agents, simulation, params)
             update_budget!(agent.budget, order, matching_msgs)
             append!(msgs, matching_msgs)

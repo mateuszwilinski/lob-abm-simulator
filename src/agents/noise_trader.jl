@@ -82,8 +82,8 @@ function action!(agent::NoiseTrader, book::Book, agents::Dict{Int64, Agent},
         price += randn() * agent.sigma
         id = next_order_id!(simulation)
         order_size = round(Int64, max(1, randn()*agent.size_sigma + agent.size))
-        order = LimitOrder(price, order_size, rand(Bool), id, agent.id, book.symbol;
-                           tick_size=book.tick_size)
+        order = LimitOrder(book, price, order_size, rand(Bool), id, agent.id;
+                           context=(simulation, params))
         matching_msgs = pass_order!(book, order, agents, simulation, params)
         append!(msgs, matching_msgs)
 

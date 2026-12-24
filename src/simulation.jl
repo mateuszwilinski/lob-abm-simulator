@@ -68,6 +68,7 @@ function _run_simulation(agents, book, messages, params, observer)
     check_recording(simulation, params; submission=true)
     isnothing(book.registry) && bind_empty!(book, agents)
     book.registry === agents || throw(ArgumentError("Different owner registry"))
+    book.seeding = false
 
     # initiate agents
     for (_, agent) in agents

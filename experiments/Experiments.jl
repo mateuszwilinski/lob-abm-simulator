@@ -51,7 +51,28 @@ function connect!(agents, cfg)
     return length(first_row)
 end
 
-function fill_book!(book, agents, cfg)
+initial_price(f, sigma) = f + randn() * sigma
+
+function seed_error(err, cfg, book, id, owner, raw)
+    seed = cfg["seed"]
+    throw(ArgumentError("$(err.msg) (seed=$seed, position=$id, owner=$owner, raw=$raw, tick=$(book.tick_size))"))
+end
+
+function seed_quotes(orders)
+    bid, ask = -Inf, Inf
+    for o in orders
+        if o.is_bid
+            bid = max(bid, o.price)
+        else
+            ask = min(ask, o.price)
+        end
+    end
+    return bid, ask
+end
+
+function fill_book!(book, agents, cfg; draw_price=initial_price)
+    book.seeding && isempty(book.bids) && isempty(book.asks) ||
+        throw(ArgumentError("Generated liquidity requires an empty book during seeding"))
     # The two original samplers consume randomness differently. Keep both and
     # preserve the order of the dictionary keys when filtering eligible owners.
     owners = keys(agents)
@@ -59,15 +80,43 @@ function fill_book!(book, agents, cfg)
         families = Symbol.(cfg["init_owners"])
         owners = [id for id in owners if nameof(typeof(agents[id])) in families]
     end
-    for id in 1:cfg["init_volume"]
-        price = cfg["fundamental_price"] + randn() * cfg["init_book_sigma"]
+    f = cfg["fundamental_price"]
+    raw = Vector{Float64}(undef, cfg["init_volume"])
+    orders = Vector{LimitOrder{Int,Float64}}(undef, length(raw))
+    for id in eachindex(orders)
+        raw[id] = draw_price(f, cfg["init_book_sigma"])
         owner = rand(owners)
-        order = LimitOrder(price, cfg["init_size"], price < cfg["fundamental_price"],
-                           id, owner, book.symbol; tick_size=book.tick_size)
-        seed_order!(book, order, agents; update_quotes=false)
+        try
+            orders[id] = LimitOrder(book, raw[id], cfg["init_size"], raw[id] < f, id, owner)
+        catch err
+            err isa ArgumentError || rethrow()
+            seed_error(err, cfg, book, id, owner, raw[id])
+        end
     end
-    update_best_bid!(book)
-    update_best_ask!(book)
+
+    bid, ask = seed_quotes(orders)
+    if bid == ask && book.tick_size > 0
+        # Only the colliding level can move. A quote already strictly on
+        # its own side of an off-grid fundamental stays where it is.
+        for o in orders
+            o.price == bid || continue
+            (o.is_bid ? bid < f : ask > f) && continue
+            try
+                p = LOBABMSimulator.grid_neighbor(o.price, book.tick_size, o.is_bid ? -1 : 1)
+                (o.is_bid ? p < f : p > f) || throw(ArgumentError("Cannot open a spread around $f"))
+                orders[o.id] = LimitOrder(p, o.size, o.is_bid, o.id, o.agent, o.symbol)
+            catch err
+                err isa ArgumentError || rethrow()
+                seed_error(err, cfg, book, o.id, o.agent, raw[o.id])
+            end
+        end
+        bid, ask = seed_quotes(orders)
+    end
+    bid < ask || throw(ArgumentError("Locked or crossed generated book ($bid / $ask) for seed $(cfg["seed"])"))
+    # Original draw order also determines FIFO when two levels merge.
+    for order in orders
+        seed_order!(book, order, agents)
+    end
 end
 
 """Build fresh state from a resolved preset. Call simulate immediately after setup."""
@@ -77,7 +126,7 @@ function setup(cfg)
     for (k, price) in enumerate(cfg["quarter_prices"])
         prices[k * (length(prices) ÷ 4):end] .= price
     end
-    params = Dict{Any,Any}(k => cfg[k] for k in ("initial_time", "end_time", "tick_size", "save_events",
+    params = Dict{Any,Any}(k => cfg[k] for k in ("seed", "initial_time", "end_time", "tick_size", "save_events",
                                         "snapshots", "levels", "fundamental_price", "init_volume",
                                         "init_book_sigma"))
     params["fundamental_dynamics"] = prices

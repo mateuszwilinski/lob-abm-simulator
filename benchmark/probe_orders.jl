@@ -1,6 +1,8 @@
 module ProbeOrders
 
-using LOBABMSimulator, TOML
+using LOBABMSimulator, Random, TOML
+
+include(joinpath(@__DIR__, "..", "experiments", "Experiments.jl"))
 
 # Copy live quantities before every call. Include the queue position and whether
 # the owner's active entry shares the very same mutable quantity.
@@ -30,6 +32,9 @@ function state(book, agents, sim, request)
     return Dict{String,Any}(
         "book"=>Dict("symbol"=>book.symbol, "tick"=>book.tick_size, "orders"=>live,
                      "bid"=>book.best_bid, "ask"=>book.best_ask),
+        "seeding"=>book.seeding, "bound"=>book.registry === agents,
+        "accepted_ids"=>sort(collect(book.accepted_ids)), "highest_id"=>book.highest_id,
+        "live_sizes"=>length(book.live_sizes),
         "active"=>active, "request"=>isnothing(request) ? Dict() : order_record(request),
         "events"=>[Dict{String,Any}(string(k)=>getfield(e, k) for k in fieldnames(Event))
                    for e in sim["events"]],
@@ -40,25 +45,28 @@ end
 # One public call per disposable fixture. Never match against a malformed level.
 function probe!(results, name, make, intent; action=:submit, holder=1, quantity=3,
                 seed=true, stale=false, tick=0.01)
-    book = Book("ABC", tick)
     agents = Dict{Int,Agent}(i=>Trader(i, Dict{Int,LimitOrder}()) for i in 1:2)
     sim = Dict{String,Any}("current_time"=>1, "events"=>Event[], "snapshots"=>Snapshot[])
     params = Dict{String,Any}("save_events"=>true, "snapshots"=>true, "levels"=>2)
-    a = LimitOrder(101.0, 5, false, 41, 1, "ABC")
-    seed && pass_order!(book, a, agents, sim, params)
-    if stale
-        b = LimitOrder(101.0, 4, false, 7, 2, "ABC")
-        pass_order!(book, b, agents, sim, params)
-        cancel_order!(a, book, agents[1], sim, params)
-    end
-    sim["current_time"] = 2
-    request = nothing
-    before = state(book, agents, sim, request)
+    book = request = nothing
+    before = deepcopy(sim)  # Only the empty history exists if book construction fails.
     row = Dict{String,Any}("name"=>name, "intent"=>intent, "action"=>string(action),
-                           "exception"=>"", "message"=>"")
+                           "book_tick"=>tick, "exception"=>"", "message"=>"")
     action != :submit && (row["agent_argument"] = holder)
     action == :modify && (row["new_size"] = quantity)
     try
+        row["stage"] = "book_constructor"
+        book = Book("ABC", tick)
+        row["stage"] = "fixture"
+        a = LimitOrder(101.0, 5, false, 41, 1, "ABC")
+        seed && pass_order!(book, a, agents, sim, params)
+        if stale
+            b = LimitOrder(101.0, 4, false, 7, 2, "ABC")
+            pass_order!(book, b, agents, sim, params)
+            cancel_order!(a, book, agents[1], sim, params)
+        end
+        sim["current_time"] = 2
+        before = state(book, agents, sim, request)
         row["stage"] = "constructor"
         request = make(a)
         before["request"] = order_record(request)
@@ -71,11 +79,11 @@ function probe!(results, name, make, intent; action=:submit, holder=1, quantity=
             modify_order!(request, quantity, book, agents[holder], params, sim)
         end
     catch err
-        err isa InterruptException && rethrow()
+        (err isa InterruptException || row["stage"] == "fixture") && rethrow()
         row["exception"] = string(typeof(err))
         row["message"] = sprint(showerror, err)
     end
-    after = state(book, agents, sim, request)
+    after = isnothing(book) ? sim : state(book, agents, sim, request)
     row["changed"] = sort([k for k in keys(before) if !isequal(before[k], after[k])])
     row["before"], row["after"] = before, after
     push!(results, row)
@@ -102,7 +110,7 @@ function probes()
     probe!(rows, "duplicate_crossing", _->LimitOrder(101.0, 5, true, 41, 1, "ABC"),
            "Require distinct order IDs even for self-trades")
     probe!(rows, "cancel_substitute", _->LimitOrder(99.0, 2, true, 41, 2, "ABC"),
-           "Reject the substitute or record the true live cancellation", action=:cancel)
+           "Reject a substituted cancellation handle", action=:cancel)
     probe!(rows, "modify_wrong_owner", identity, "Require the live owner before reduction",
            action=:modify, holder=2)
     probe!(rows, "modify_cancelled", identity, "Never restore a cancelled order",
@@ -125,23 +133,24 @@ function probes()
                action=:modify, quantity=n)
     end
     for price in (-Inf, Inf, NaN, -1.0, 0.0)
-        intent = isfinite(price) ? "Evaluate a strictly positive price policy" :
-                                   "Require a finite limit price"
         probe!(rows, "price_$price", _->LimitOrder(price, 2, true, 8, 2, "ABC"; tick_size=0.01),
-               intent, seed=false)
+               "Require a finite positive price at construction", seed=false)
+        probe!(rows, "raw_price_$price", _->LimitOrder(price, Ref(2), true, 8, 2, "ABC"),
+               "Recheck the raw fields at submission", seed=false)
     end
     for tick in (-0.01, Inf, -Inf, NaN)
         probe!(rows, "tick_$tick", _->LimitOrder(100.005, 2, true, 8, 2, "ABC"; tick_size=tick),
-               "Require a finite nonnegative tick", seed=false, tick=tick)
+               "Require a finite nonnegative book tick", seed=false, tick=tick)
+        probe!(rows, "order_tick_$tick", _->LimitOrder(100.005, 2, true, 8, 2, "ABC"; tick_size=tick),
+               "Require a finite nonnegative constructor tick", seed=false)
     end
     probe!(rows, "off_grid", _->LimitOrder(100.004, 2, true, 8, 2, "ABC"),
-           "Evaluate rejecting or quantising an off-grid order")
+           "Reject an off-grid order without repricing it")
     return rows
 end
 
-# Reproduce the seeding path in Experiments.fill_book! with controlled raw
-# prices and owners. There is deliberately no matching or random sampling.
-function locked_book()
+# Deliberately bypass checked setup to demonstrate how a raw level can lock.
+function raw_locked_book()
     book = Book("ABC", 0.01)
     agents = Dict{Int,Agent}(i=>Trader(i, Dict{Int,LimitOrder}()) for i in 1:2)
     raw = [99.996, 100.004]
@@ -155,6 +164,24 @@ function locked_book()
     return Dict("raw"=>raw, "fundamental"=>100.0, "bid"=>book.best_bid, "ask"=>book.best_ask,
                 "locked"=>book.best_bid == book.best_ask, "crossed"=>book.best_bid > book.best_ask,
                 "orders"=>[order_record(agents[id].orders[id]) for id in 1:2])
+end
+
+# Run the same proposals through the production initializer. Only the two
+# raw price draws are controlled. Owners come from the usual network sampler.
+function initialized_book()
+    book = Book("ABC", 0.01; id_policy=:increasing)
+    agents = Dict{Int,Agent}(i=>Trader(i, Dict{Int,LimitOrder}()) for i in 1:2)
+    raw = [99.996, 100.004]
+    pending = copy(raw)
+    cfg = Dict{String,Any}("family"=>"net", "seed"=>17, "init_size"=>1, "init_volume"=>2,
+                           "init_book_sigma"=>4.0, "fundamental_price"=>100.0)
+    Random.seed!(cfg["seed"])
+    Experiments.fill_book!(book, agents, cfg; draw_price=(f, sigma) -> popfirst!(pending))
+    orders = sort([o for a in values(agents) for o in values(a.orders)]; by=o->o.id)
+    return Dict("raw"=>raw, "seed"=>cfg["seed"], "fundamental"=>cfg["fundamental_price"],
+                "bid"=>book.best_bid, "ask"=>book.best_ask,
+                "locked"=>book.best_bid == book.best_ask, "crossed"=>book.best_bid > book.best_ask,
+                "orders"=>order_record.(orders))
 end
 
 function depth(io)
@@ -198,7 +225,10 @@ function main(dir)
         end
     end
     open(joinpath(dir, "lock.toml"), "w") do io
-        TOML.print(io, locked_book(); sorted=true)
+        TOML.print(io, raw_locked_book(); sorted=true)
+    end
+    open(joinpath(dir, "initialized.toml"), "w") do io
+        TOML.print(io, initialized_book(); sorted=true)
     end
     open(depth, joinpath(dir, "depth.csv"), "w")
     open(rounding, joinpath(dir, "rounding.csv"), "w")

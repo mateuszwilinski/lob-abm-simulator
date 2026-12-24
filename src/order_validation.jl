@@ -10,7 +10,8 @@ function check_fields(book, o)
     o.symbol == book.symbol || throw(ArgumentError("Order symbol must match $(book.symbol)"))
     if o isa LimitOrder
         o isa LimitOrder{Int,Float64} || throw(ArgumentError("Limit price must use Float64"))
-        isfinite(o.price) || throw(ArgumentError("Limit price must be finite"))
+        o.price == round_to_tick(o.price, book.tick_size) ||
+            throw(ArgumentError("Off-grid limit price $(o.price) for tick $(book.tick_size)"))
     end
 end
 
@@ -37,6 +38,9 @@ function check_recording(sim, params; submission=false)
     storage isa Vector && storage !== events &&
         (Snapshot <: eltype(storage) || Snapshot{levels} <: eltype(storage)) ||
         throw(ArgumentError("snapshots must be a separate vector accepting Snapshot{$levels}"))
+    # Snapshot[] accepts any depth, but its CSV schema comes from the first row.
+    isempty(storage) || (isassigned(storage, 1) && first(storage) isa Snapshot{levels}) ||
+        throw(ArgumentError("Snapshot depth must match the first snapshot in the buffer"))
 end
 
 """
@@ -79,14 +83,16 @@ function adopt_book!(book::Book, agents::Dict{Int,Agent})
         end
     end
     length(ids) == total || throw(ArgumentError("Surplus owner orders in initial registry"))
+    bid = isempty(book.bids) ? NaN : maximum(keys(book.bids))
+    ask = isempty(book.asks) ? NaN : minimum(keys(book.asks))
+    bid >= ask && throw(ArgumentError("Locked or crossed initial book ($bid / $ask)"))
 
     book.live_sizes = quantities
     book.registry = agents
     book.owners = owners
     book.highest_id = maximum(ids; init=0)
     isnothing(book.accepted_ids) || union!(book.accepted_ids, ids)
-    update_best_bid!(book)
-    update_best_ask!(book)
+    book.best_bid, book.best_ask = bid, ask
     return book
 end
 

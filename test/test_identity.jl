@@ -70,9 +70,13 @@
                 b.best_ask = 99.0
             elseif damage in (:side, :symbol)
                 empty!(b.asks[101.0])
-                a = LimitOrder(101.0, 5, damage == :side, 1, 1, damage == :symbol ? "BAD" : "ABC")
+                a = LimitOrder(101.0, a.size, damage == :side, 1, 1, damage == :symbol ? "BAD" : "ABC")
                 push!(b.asks[101.0], a)
                 owners[1].orders[1] = a
+                @test a.size === only(b.live_sizes) && get_size(a) == 5
+                @test b.owners[1][1] === only(b.asks[b.best_ask]) === a
+                @test a.price == b.best_ask && a.is_bid == (damage == :side)
+                @test (a.symbol != b.symbol) == (damage == :symbol)
             elseif damage == :zero
                 a.size[] = 0
             elseif damage == :owner
