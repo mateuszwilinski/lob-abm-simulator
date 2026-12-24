@@ -1,6 +1,6 @@
 module LOBABMSimulator
 
-using DataStructures: OrderedSet, PriorityQueue, dequeue!, enqueue!
+using DataStructures: BinaryMinHeap, OrderedSet, PriorityQueue, dequeue!, enqueue!
 using Distributions: Exponential
 using Random: rand, randn
 using StaticArrays: SVector, @MVector
@@ -10,7 +10,7 @@ export Agent, Trader, Budget, NetTrader, NoiseTrader, MarketMaker, MarketTaker,
 export Book, Order, LimitOrder, MarketOrder, get_size, place_order!, pass_order!,
        cancel_order!, modify_order!, update_best_bid!, update_best_ask!
 export seed_order!, adopt_book!
-export mid_price, market_depth, take_snapshot, run_simulation
+export mid_price, market_depth, take_snapshot, EventCalendar, run_simulation
 export Event, Snapshot, save_events_to_csv, save_snapshots_to_csv
 
 abstract type Agent end
@@ -24,6 +24,7 @@ include("saving_data.jl")
 include("order_validation.jl")
 include("handling_order.jl")
 include("changing_order.jl")
+include("event_calendar.jl")
 include("simulation.jl")
 
 end
