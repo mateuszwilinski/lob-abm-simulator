@@ -46,7 +46,12 @@ function category(stack, phase)
         f.func == :msgs_to_neigbors && return "propagation"
         f.func == :self_msg && return "self_message"
         if file == "priorityqueue.jl"
-            return any(s -> s.func == :hash, stack) ? "queue_hash" : "queue_other"
+            return any(s -> s.func == :hash, stack) ? "queue_hash" : "queue_legacy"
+        elseif f.func in (:add_new_msgs!, :_head, :_remove_head!, :_schedule!)
+            return "queue_wrapper"
+        elseif file in ("event_calendar.jl", "binary_heap.jl", "arrays_as_heaps.jl") ||
+               f.func in (:heappush!, :heappop!, :percolate_up!, :percolate_down!)
+            return "queue_calendar"
         end
         file == "saving_data.jl" && return "events"
         file == "books.jl" && return "book"
@@ -113,6 +118,9 @@ function summarize(dir, id, repetitions, rate)
         end
     end
     isempty(groups) && error("No active samples")
+    if id.phase == "simulation" && !any(k -> startswith(k, "queue_"), keys(groups))
+        @warn "No queue frames identified. Queue cost is unavailable. Check sampling and frame attribution."
+    end
     samples, bytes = sum(values(groups))
     append_row(joinpath(dir, "profiles.csv"),
                (; id..., repetitions, samples, bytes, sleeping, delay_s=cpu ? Profile.init()[2] : 0,
@@ -133,7 +141,7 @@ end
 function inference(io, state, result)
     L = LOBABMSimulator
     (; agents, book, messages, params) = state
-    msg = first(peek(messages))
+    msg = first(L._head(messages))
     agent = agents[msg["recipient"]]
     function inspect(f, args...)
         sig = Tuple{map(typeof, args)...}
@@ -144,9 +152,18 @@ function inference(io, state, result)
             isconcretetype(T) || println(io, "  ", slot, " :: ", T)
         end
     end
-    inspect(L.dequeue!, messages)
-    inspect(L.enqueue!, messages, msg, last(peek(messages)))
+    inspect(L._head, messages)
+    inspect(L._remove_head!, messages)
+    inspect(L.add_new_msgs!, messages, Dict[msg])
+    if messages isa EventCalendar
+        inspect(push!, messages, msg)
+        inspect(pop!, messages)
+    else
+        inspect(L.dequeue!, messages)
+        inspect(L.enqueue!, messages, msg, last(peek(messages)))
+    end
     inspect(getindex, msg, "activation_time")
+    inspect(getindex, msg, "activation_priority")
     inspect(getindex, agents, agent.id)
     inspect(getindex, params, "levels")
     inspect(L.action!, agent, book, agents, params, result, msg)

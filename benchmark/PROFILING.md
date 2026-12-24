@@ -44,9 +44,12 @@ unprofiled reference checked internally against each repetition.
   in generated function names.
 - `categories.csv` partitions the same stacks without overlap. Each stack
   goes to the first specific operation found walking from the leaf to its
-  callers. For example, queue hashing requires a hash frame under a priority
-  queue operation. Snapshot attribution uses the current source lines in
-  `src/market_state.jl`. Collection and sorting share two source lines, so
+  callers. `queue_calendar` includes the calendar and its binary heap.
+  `queue_hash` requires a hash frame under a legacy priority queue operation.
+  Other legacy operations use `queue_legacy`. Shared scheduler wrappers use
+  `queue_wrapper` if no inner queue frame was identified. A warning about
+  missing queue samples means that queue cost is unknown. Snapshot attribution
+  uses source lines in `src/market_state.jl`. Collection and sorting share two source lines, so
   stacks without a distinct inner frame stay in a combined bucket. Recheck
   line numbers if the snapshot code moves. Inlining and missing frames limit
   attribution. Export attribution uses the three existing writer functions.
@@ -56,4 +59,6 @@ unprofiled reference checked internally against each repetition.
 - `inference.txt` shows actual argument types, inferred returns and selected
   nonconcrete slots from unoptimized `code_typed` for the live queue, a
   pending message and recipient, recorded containers and runtime depth.
+  The queue checks cover head inspection, removal and batch insertion, plus
+  individual operations for the backend in the current experiment setup.
   An inferred abstract type alone does not quantify dispatch overhead.

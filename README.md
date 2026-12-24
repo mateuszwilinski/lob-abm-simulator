@@ -71,7 +71,7 @@ julia --project=. examples/chart_fundamental.jl
 | `Fundamentalist` | Uses the difference between the fundamental value and the mid-price. |
 
 For a custom simulation, build a `Dict{Int, Agent}`, a `Book(symbol, tick_size)`
-and a `DataStructures.PriorityQueue()`. Pass these and a parameter dictionary to
+and an `EventCalendar()`. Pass these and a parameter dictionary to
 `run_simulation`, as shown in the examples. Construct a fresh book, queue, agents
 and budgets for each independent run. The network experiment retains its original
 configuration, where agents in a setting share the supplied mutable `Budget`.
@@ -86,6 +86,49 @@ midpoint is the last book midpoint at its timestamp. Entries before
 stay queued. Calling `run_simulation` again initializes agents again and
 does not resume a prior run. The experiment presets retain their existing
 horizon restrictions.
+
+### Pending activations
+
+The experiments use an `EventCalendar`. Each push schedules one activation.
+The calendar reads `activation_time` and `activation_priority` once on insertion.
+Both must be native `Int` values. Smaller times run first, then smaller priorities.
+After a handler returns, its priority-zero updates can run before a waiting
+decision at the same time. Exact ties depend on heap operations, including
+insertions of future work. They have no guaranteed FIFO order.
+
+Use an independent dictionary for each pending occurrence, even for identical
+payloads. Leave it unchanged until removal. The calendar retains the original
+dictionary, which the handler can then modify.
+
+```julia
+using LOBABMSimulator
+
+messages = EventCalendar()
+msg = Dict("recipient" => 1, "action" => "CANCEL_ORDER", "book" => "ABC",
+           "activation_time" => 20, "activation_priority" => 1)
+push!(messages, msg)
+# With the agents, book and params from an example, run
+# result = run_simulation(agents, book, messages, params)
+if !isempty(messages)
+    next_message, (time, priority) = first(messages)  # leaves the head queued
+end
+```
+
+`length(messages)` counts pending occurrences. `pop!(messages)` removes one
+and returns its dictionary. Existing callers can supply an ascending
+`DataStructures.PriorityQueue` in the same argument position. The simulator
+uses the supplied queue in place. Its keys must be distinct by dictionary
+value and each priority pair must match the corresponding message.
+
+```julia
+using DataStructures: PriorityQueue, enqueue!
+
+legacy = PriorityQueue()
+other = copy(msg)
+enqueue!(legacy, other, (other["activation_time"], other["activation_priority"]))
+next_message, (time, priority) = peek(legacy)
+# result = run_simulation(agents, book, legacy, params)
+```
 
 ### Order identity and ownership
 

@@ -33,7 +33,7 @@ closing each file. No extra packages are required.
 | match_single, match_across | 64 one-unit orders per side. One market buy consumes the first four asks at one price or four consecutive prices through `pass_order!`. Recording is off. FIFO IDs and the resulting best ask are checked. | Executions |
 | cancel_best | Remove the sole order at the best of 64 asks using `cancel_order!`. | Cancellations |
 | best_ask | Reset the cached best ask and call `update_best_ask!`. | Ask prices scanned |
-| enqueue, dequeue | 3,000 activation dictionaries from 1,000 B traders, seed 17. Insert the last 192 into a fresh 2,808-message queue or remove the first 192 from a fresh full queue. Check membership or next activation time. | Messages |
+| enqueue_legacy, dequeue_legacy, enqueue_calendar, dequeue_calendar | 3,000 activation dictionaries from 1,000 B traders, seed 17. Insert the last 192 into a fresh 2,808-message queue or remove the first 192 from a fresh full queue. | Messages |
 | propagate | 128 calls to `msgs_to_neigbors` using a self-initiated limit order and the highest-degree node from each graph. The name records its degree. Seed 17 resets once per batch. Only message creation and counting are measured. | Replies generated |
 | snapshot | `take_snapshot` on both sides. Check prices and aggregated volumes. | Price levels returned |
 | collect, sort | Collect both sides' dictionary keys or sort previously collected keys, including the copies made by `sort`. | Keys |
@@ -41,6 +41,11 @@ closing each file. No extra packages are required.
 | construct | Build the initial mutable arrays, static vectors and empty `Snapshot` at runtime depth d. | Snapshots |
 | store | Append a prebuilt immutable snapshot 128 times through `save_snapshot!` to a new simulation dictionary with an empty `Vector{Snapshot}`. | Snapshots |
 | csv_mid, csv_events, csv_snapshots | First 1,000 rows of each stream from a 10,000-unit classification fixture, seed 17, shifted shocks and depth 10. The shared writers are checked for row and column counts. | Rows |
+
+The queue cases use the same inputs for `PriorityQueue` (legacy) and
+`EventCalendar` (calendar). After timing, each fixture drains the remaining
+queue and compares every message by identity and removal order with a fresh
+legacy reference. The reference itself is drained directly to preserve ties.
 
 In snapshot names, n counts prices per side, d is the requested depth per
 side and density counts one-unit orders per price. The snapshot component

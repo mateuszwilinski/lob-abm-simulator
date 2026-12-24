@@ -72,6 +72,7 @@ end
         end
         write(path, "3,2,0.2\n2,1,0.25\n4,2,0.5\n1,3,0.75\n")
         state = Experiments.setup(cfg)
+        @test state.messages isa EventCalendar && isempty(state.messages)
         @test state.edges == 4
         @test state.agents[2].neighbors == [(3,0.2), (1,0.25), (4,0.5)]
         @test state.agents[3].neighbors == [(2,0.2), (1,0.75)]

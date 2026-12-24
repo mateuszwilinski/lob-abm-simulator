@@ -1,6 +1,5 @@
 # From the repository root, run julia --project=. examples/heterogeneous_traders.jl
 using LOBABMSimulator
-using DataStructures: PriorityQueue
 using Random
 
 """Run five trading strategies and record three levels of the book per event."""
@@ -26,7 +25,7 @@ function main()
         "snapshots" => true,
         "levels" => 3,
     )
-    result = run_simulation(agents, book, PriorityQueue(), params)
+    result = run_simulation(agents, book, EventCalendar(), params)
     events = result["events"]
     snapshots = result["snapshots"]
     println(length(events), " events and ", length(snapshots), " book snapshots")

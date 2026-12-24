@@ -2,7 +2,6 @@ module Experiments
 
 using LOBABMSimulator
 using ArgParse
-using DataStructures: PriorityQueue
 using DelimitedFiles: writedlm
 using Dates, Random, SHA, TOML
 
@@ -136,7 +135,7 @@ function setup(cfg)
     Random.seed!(cfg["seed"])
     book = Book(cfg["symbol"], cfg["tick_size"]; id_policy=:increasing)
     fill_book!(book, agents, cfg)
-    return (; agents, book, messages=PriorityQueue(), params, edges)
+    return (; agents, book, messages=EventCalendar(), params, edges)
 end
 
 simulate(state) = run_simulation(state.agents, state.book, state.messages, state.params)

@@ -79,22 +79,37 @@ function queue(ctx, state)
         append!(msgs, LOB.initiate!(a, state.book, state.params))
     end
     @assert length(msgs) == 3000
-    times = sort([m["activation_time"] for m in msgs])
+    # Drain a fresh reference directly. Copying a PriorityQueue can reorder ties.
+    reference = PriorityQueue()
+    LOB.add_new_msgs!(reference, msgs)
+    expected = [dequeue!(reference) for _ in eachindex(msgs)]
+    queue_batches(ctx, "legacy", PriorityQueue, msgs, expected)
+    queue_batches(ctx, "calendar", EventCalendar, msgs, expected)
+end
+
+function queue_batches(ctx, name, ::Type{Q}, msgs, expected) where Q
     initial, extra = msgs[1:2808], msgs[2809:end]
     function prefill(ms)
-        q = PriorityQueue()
+        q = Q()
         LOB.add_new_msgs!(q, ms)
         return q
     end
-    measure(ctx, "enqueue", _ -> prefill(initial), q -> LOB.add_new_msgs!(q, extra),
-            (q, _) -> length(q) == 3000 && all(m -> haskey(q, m), extra); batch=192, work=192)
+    function check_remaining(q, removed)
+        length(q) == length(expected) - removed || return false
+        for i in (removed + 1):length(expected)
+            LOB._remove_head!(q) === expected[i] || return false
+        end
+        return isempty(q)
+    end
+    measure(ctx, "enqueue_$name", _ -> prefill(initial), q -> LOB.add_new_msgs!(q, extra),
+            (q, _) -> check_remaining(q, 0); batch=192, work=192)
     function pop_batch!(q)
         for _ in 1:192
-            dequeue!(q)
+            LOB._remove_head!(q)
         end
     end
-    measure(ctx, "dequeue", _ -> prefill(msgs), pop_batch!,
-            (q, _) -> length(q) == 2808 && last(peek(q))[1] == times[193]; batch=192, work=192)
+    measure(ctx, "dequeue_$name", _ -> prefill(msgs), pop_batch!,
+            (q, _) -> check_remaining(q, 192); batch=192, work=192)
 end
 
 function network(ctx, tmp)
