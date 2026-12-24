@@ -129,8 +129,11 @@ finishes. Keep completed rows if a process stops early.
   deleted after validation.
 - `activity.csv` comes from one fresh untimed run (rep −1 in the hashes).
   A private observer in the same simulation loop counts completed actions,
-  enqueues including initialization, dequeues including the horizon cutoff,
-  and maximum queue occupancy. Self and propagated counts classify network
+  enqueues including initialization, dequeues and maximum queue occupancy.
+  Every dequeue is a completed action on a successful run. The cutoff observes
+  the first future message without removing it. Earlier revisions could count
+  one extra dequeue or leave same-time work pending at the horizon.
+  Self and propagated counts classify network
   order actions by message origin, including attempts blocked by the budget.
   Events count only recorded activity. A has no event data. Final book and
   agent state are compared against the uninstrumented warm-up with NaN-aware

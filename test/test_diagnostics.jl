@@ -15,13 +15,17 @@ include("../benchmark/diagnostics.jl")
     end
     plain = fixture()
     expected = Experiments.simulate(plain)
+    next_draws = rand(UInt64, 8)
     counts = SchedulerCounts()
     observed = fixture()
     result = diagnose(observed, counts)
     @test counts.actions == Dict("UPDATE_ORDER" => 1)
-    @test counts.processed == 1 && counts.dequeued == 2
+    @test rand(UInt64, 8) == next_draws
+    @test counts.processed == counts.dequeued == 1
     @test counts.enqueued == counts.max_queue == 5  # Two preloaded and three initial actions.
-    @test length(observed.messages) == 3
+    @test length(observed.messages) == 4
+    @test counts.cutoff_time == first(peek(observed.messages))["activation_time"] == 9
+    @test counts.enqueued == counts.processed + length(observed.messages)
     @test isequal(collect(plain.messages), collect(observed.messages))
     @test isempty(result["events"]) && result["current_time"] == 8
     @test isequal(expected, result)

@@ -77,6 +77,16 @@ and budgets for each independent run. The network experiment retains its origina
 configuration, where agents in a setting share the supplied mutable `Budget`.
 The small network example gives each agent a separate budget.
 
+The direct API uses integer time bounds (`Int`) with
+`1 ≤ initial_time ≤ end_time`. The simulation runs all activations due
+through the final timestamp, including replies generated at that time.
+The clock finishes at `end_time` even if the queue empties early. Each
+midpoint is the last book midpoint at its timestamp. Entries before
+`initial_time` and times with a missing quote are NaN. Later activations
+stay queued. Calling `run_simulation` again initializes agents again and
+does not resume a prior run. The experiment presets retain their existing
+horizon restrictions.
+
 ### Order identity and ownership
 
 `Book(symbol, tick_size)` accepts positive `Int` IDs in any arrival order

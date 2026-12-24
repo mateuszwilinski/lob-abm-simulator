@@ -7,15 +7,21 @@ mutable struct SchedulerCounts
     propagated::Int
     self_orders::Int
     actions::Dict{String,Int}
+    cutoff_time::Union{Nothing,Int}
 end
-SchedulerCounts() = SchedulerCounts(0, 0, 0, 0, 0, 0, Dict{String,Int}())
+SchedulerCounts() = SchedulerCounts(0, 0, 0, 0, 0, 0, Dict{String,Int}(), nothing)
 
 function (c::SchedulerCounts)(stage, msg, added, depth)
+    if stage == :cutoff
+        @assert isnothing(c.cutoff_time) && added == 0 && depth == c.enqueued - c.dequeued
+        c.cutoff_time = msg["activation_time"]
+        return
+    end
     c.max_queue = max(c.max_queue, depth)
     c.enqueued += added
     stage == :initial && return
+    @assert stage == :processed
     c.dequeued += 1
-    stage == :cutoff && return
     c.processed += 1
     key = msg["action"]
     c.actions[key] = get(c.actions, key, 0) + 1
