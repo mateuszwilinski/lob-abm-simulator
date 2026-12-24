@@ -100,7 +100,7 @@ function diagnostic(dir, case, cfg, hashes, expected_final)
     if isempty(state.messages)
         @assert isnothing(c.cutoff_time)
     else
-        _, (next_time, _) = peek(state.messages)
+        next_time = first(last(LOBABMSimulator._head(state.messages)))
         @assert c.cutoff_time == next_time > cfg["end_time"]
     end
     @assert isequal(expected_final, final_state(state))

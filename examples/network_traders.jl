@@ -1,6 +1,5 @@
 # From the repository root, run julia --project=. examples/network_traders.jl
 using LOBABMSimulator
-using DataStructures: PriorityQueue
 using Random
 
 """Run four NetTraders on a ring and count the recorded executions."""
@@ -29,7 +28,7 @@ function main()
         "save_events" => true,
         "snapshots" => false,
     )
-    result = run_simulation(agents, book, PriorityQueue(), params)
+    result = run_simulation(agents, book, EventCalendar(), params)
     events = result["events"]
     executions = count(event -> event.type == 4, events)
     println(length(events), " events including ", executions, " executions")

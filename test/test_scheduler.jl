@@ -25,22 +25,28 @@ function LOBABMSimulator.action!(agent::ClockTrader, book, agents, params, sim, 
     elseif name == "parent"
         return Dict[activation(t + 2, 1, "later"), activation(t, 0, "child"),
                     activation(t + 1, 1, "next")]
+    elseif name == "twins"
+        # Keep the original reply handles outside their identical payloads.
+        params["children"] = Dict[activation(t, 0, "child") for _ in 1:2]
+        return params["children"]
+    elseif name in ("left", "right")
+        return Dict[activation(t, 0, name * "-child")]
     end
     return Dict[]
 end
 
-function clock_fixture(start, stop, messages...)
+function clock_fixture(backend, start, stop, messages...)
     agents = Dict{Int,Agent}(1=>ClockTrader(1, Dict{Int,LimitOrder}()))
     book = Book("ABC", 0.01)
-    queue = PriorityQueue()
+    queue = backend()
     LOBABMSimulator.add_new_msgs!(queue, Dict[messages...])
     params = Dict{String,Any}("initial_time"=>start, "end_time"=>stop, "first_id"=>0,
                               "save_events"=>false, "initiations"=>0, "trace"=>Tuple[])
     return (; agents, book, messages=queue, params)
 end
 
-@testset "Scheduler before the horizon" begin
-    s = clock_fixture(3, 10, activation(3, 2, "ask"), activation(3, 1, "bid"),
+@testset "Scheduler before the horizon ($backend)" for backend in (PriorityQueue, EventCalendar)
+    s = clock_fixture(backend, 3, 10, activation(3, 2, "ask"), activation(3, 1, "bid"),
                       activation(3, 3, "read"), activation(5, 1, "remove"),
                       activation(7, 1, "restore"))
     result = Experiments.simulate(s)
@@ -50,28 +56,28 @@ end
     @test isequal(result["mid_price"], [NaN, NaN, 100., 100., NaN, NaN, 101., 101., 101., 101.])
     @test isempty(s.messages)
     @test result["current_time"] == 10
-    past = clock_fixture(3, 10, activation(2, 1, "past"))
+    past = clock_fixture(backend, 3, 10, activation(2, 1, "past"))
     @test_throws "in the past" Experiments.simulate(past)
     @test isempty(past.params["trace"])
 end
 
-@testset "Inclusive scheduler boundary" begin
+@testset "Inclusive scheduler boundary ($backend)" for backend in (PriorityQueue, EventCalendar)
     for (start, stop) in ((0, 4), (-1, 3), (3, 2), (1, 0), (1.0, 2), (1, 2.0),
                           (Int32(1), 2), (1, Int32(2)), (true, 2), (1, false),
                           (nothing, 2), (1, nothing))
-        s = clock_fixture(start, stop, activation(3, 1, "untouched"))
+        s = clock_fixture(backend, start, stop, activation(3, 1, "untouched"))
         isnothing(start) && delete!(s.params, "initial_time")
         isnothing(stop) && delete!(s.params, "end_time")
-        pending = deepcopy(collect(s.messages))
+        pending = deepcopy(pending_head(s.messages))
         Random.seed!(17)
         expected = rand(copy(Random.default_rng()), UInt64, 4)
         @test_throws ArgumentError Experiments.simulate(s)
         @test s.book.seeding && isnothing(s.book.registry)
         @test s.params["initiations"] == 0 && isempty(s.params["trace"])
-        @test collect(s.messages) == pending && rand(UInt64, 4) == expected
+        @test only(drain_pending!(s.messages)) == pending && rand(UInt64, 4) == expected
     end
 
-    empty_run = clock_fixture(2, 4)
+    empty_run = clock_fixture(backend, 2, 4)
     counts = SchedulerCounts()
     result = diagnose(empty_run, counts)
     @test result["current_time"] == 4 && isequal(result["mid_price"], fill(NaN, 4))
@@ -81,17 +87,17 @@ end
     # A real maker initiates at the start, even when it is also the last tick.
     Random.seed!(17)
     maker = MarketMaker(1, 1e9, 0, 1.0, 1)
-    book, queue = Book("ABC", 0.01), PriorityQueue()
+    book, queue = Book("ABC", 0.01), backend()
     params = Dict{String,Any}("initial_time"=>1, "end_time"=>1, "first_id"=>0,
                               "save_events"=>false, "fundamental_dynamics"=>[100.0])
     result = run_simulation(Dict{Int,Agent}(1=>maker), book, queue, params)
     @test result["current_time"] == 1 && result["mid_price"] == [100.0]
     @test (book.best_bid, book.best_ask) == (99.0, 101.0)
-    @test length(queue) == 1 && first(peek(queue))["activation_time"] > 1
+    @test length(queue) == 1 && first(pending_head(queue))["activation_time"] > 1
 
     future = [activation(6, 1, "first"), activation(6, 1, "second"), activation(9, 4, "last")]
     for due in ([], [activation(5, 1, "parent"), activation(5, 2, "waiting")])
-        s = clock_fixture(1, 5, due..., deepcopy(future)...)
+        s = clock_fixture(backend, 1, 5, due..., deepcopy(future)...)
         counts = SchedulerCounts()
         result = diagnose(s, counts)
         expected = deepcopy(future)
@@ -102,7 +108,7 @@ end
             append!(expected, [activation(6, 1, "next"), activation(7, 1, "later")])
         end
         # Compare each payload and priority without imposing heap order among ties.
-        pending = collect(copy(s.messages))
+        pending = drain_pending!(s.messages)
         @test length(pending) == length(expected)
         for m in expected
             pair = m => (m["activation_time"], m["activation_priority"])
@@ -114,7 +120,7 @@ end
         @test counts.enqueued == counts.processed + length(pending)
     end
 
-    s = clock_fixture(1, 2, (activation(2, 1, name) for name in ("b", "c", "a"))...)
+    s = clock_fixture(backend, 1, 2, (activation(2, 1, name) for name in ("b", "c", "a"))...)
     counts = SchedulerCounts()
     result = diagnose(s, counts)
     @test sort([x[2] for x in s.params["trace"]]) == ["a", "b", "c"]
@@ -150,7 +156,7 @@ function LOBABMSimulator.action!(a::TerminalBuyer, book, agents, params, sim, ms
 end
 
 @testset "Terminal fills, passive credits and longer-run prefix" begin
-    function trade(horizon, depth)
+    function trade(backend, horizon, depth)
         Random.seed!(17)
         book = Book("ABC", 0.01; id_policy=:increasing)
         agents = Dict{Int,Agent}(i => NetTrader(i, 1e9, 1e9, 1e9, 1e9, 0.0, 1, 0.0,
@@ -162,28 +168,27 @@ end
         end
         params = Dict{String,Any}("initial_time"=>1, "end_time"=>horizon, "first_id"=>3,
                                   "save_events"=>depth >= 0, "snapshots"=>depth > 0, "levels"=>depth)
-        messages = PriorityQueue()
+        messages = backend()
         LOBABMSimulator.add_new_msgs!(messages, Dict[
             Dict("action"=>action, "recipient"=>3, "activation_time"=>4, "activation_priority"=>p)
             for (p, action) in enumerate(("SWEEP", "BID"))])
         trace, boundary = Dict[], Ref{Any}()
-        function capture(counter)
+        function capture(counter, queue)
             return (deepcopy(final_state((; book, agents))), counter, book.highest_id,
-                    deepcopy(collect(messages)), rand(copy(Random.default_rng()), UInt64, 4))
+                    drain_pending!(queue), rand(copy(Random.default_rng()), UInt64, 4))
         end
         function observe(stage, msg, added, depth)
             stage == :processed || return
             push!(trace, copy(msg))
             if msg["action"] == "BID"
                 # The last decision at T has enqueued its expiry. Slot T is not complete yet.
-                boundary[] = capture(params["allocated"])
+                boundary[] = capture(params["allocated"], deepcopy(messages))
             end
         end
         result = LOBABMSimulator._run_simulation(agents, book, messages, params, observe)
         @test result["current_time"] == horizon
         @test params["seen"] == (100.5, 1000.0 + 2 * 101.0, 1000.0 + 3 * 102.0)
         if horizon == 4
-            @test isequal(capture(result["last_id"]), boundary[])
             @test result["last_id"] == book.highest_id == 5
             @test (book.best_bid, book.best_ask) == (100.5, 102.0)
             @test isempty(agents[1].orders) && only(keys(agents[2].orders)) == 2
@@ -193,12 +198,21 @@ end
             @test only(book.bids[100.5]) === agents[3].orders[5]
             @test all(agents[i].budget.shares == 10 for i in 1:2) # seeds reserve nothing
             @test length(messages) == 7 # six renewals and the new expiry
-            @test last(peek(messages)) == (5, 1)
+            @test last(pending_head(messages)) == (5, 1)
+            # Verify the boundary copy against the actual drain, including ties.
+            @test isequal(capture(result["last_id"], messages), boundary[])
         end
         return (; result, trace, boundary=boundary[])
     end
 
-    runs = [trade(4, depth) for depth in (-1, 0, 2, 5)]
+    function compare_trade(horizon, depth)
+        legacy = trade(PriorityQueue, horizon, depth)
+        calendar = trade(EventCalendar, horizon, depth)
+        # Compare ordered traces, including the two tied credits, across backends.
+        @test isequal(calendar, legacy)
+        return calendar
+    end
+    runs = [compare_trade(4, depth) for depth in (-1, 0, 2, 5)]
     off, events, shallow, deep = runs
     @test !haskey(off.result, "events") && !haskey(events.result, "snapshots")
     for run in runs
@@ -228,7 +242,7 @@ end
         @test [s.bid_prices[1] for s in snaps] == [99.0, 99.0, 99.0, 100.5]
     end
 
-    longer = trade(5, 2)
+    longer = compare_trade(5, 2)
     @test last(longer.trace)["action"] == "EXPIRE"
     @test shallow.trace == [m for m in longer.trace if m["activation_time"] <= 4]
     @test isequal(shallow.boundary, longer.boundary)

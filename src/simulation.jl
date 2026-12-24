@@ -7,18 +7,6 @@ function next_order_id!(simulation)
 end
 
 """
-    add_new_msgs(messages, new_msgs)
-
-Add "new_msgs" to the messages queue with priority equal
-to "activation_time" field for a given new message.
-"""
-function add_new_msgs!(messages::PriorityQueue, new_msgs::Vector{Dict})
-    for msg in new_msgs
-        enqueue!(messages, msg, (msg["activation_time"], msg["activation_priority"]))
-    end
-end
-
-"""
     fill_mid_price!(simulation, new_time, book)
 
 Fill completed midpoint slots from the current time through `new_time`, inclusive.
@@ -30,7 +18,10 @@ end
 """
     run_simulation(agents, book, messages, params)
 
-Run the agents on `book` using a `DataStructures.PriorityQueue` of messages.
+Run the agents on `book` using an `EventCalendar` or an ascending
+`DataStructures.PriorityQueue` with priorities matching each message's
+`(activation_time, activation_priority)`. The legacy queue requires unique
+dictionary keys. Both queues are used in place, including preloaded messages.
 The agents, book and queue are mutated. Use fresh instances for independent runs.
 
 The parameter dictionary supplies `"initial_time"`, `"end_time"`, `"first_id"`
@@ -48,7 +39,7 @@ even when the queue empties earlier. Midpoints use absolute time indices and
 reflect the final book at each time. Slots before `initial_time` remain NaN.
 """
 function run_simulation(agents::Dict{Int64, Agent}, book::Book,
-                        messages::PriorityQueue, params::Dict)
+                        messages::Union{EventCalendar,PriorityQueue}, params::Dict)
     return _run_simulation(agents, book, messages, params, nothing)
 end
 
@@ -91,15 +82,16 @@ function _run_simulation(agents, book, messages, params, observer)
     observer === nothing || observer(:initial, nothing, length(messages), length(messages))
     # Replies can take precedence over a waiting decision, even at the horizon.
     while !isempty(messages)
-        msg = first(peek(messages))
-        time = msg["activation_time"]
+        head = _head(messages)
+        msg = first(head)
+        time = first(last(head))
         if time > stop
             observer === nothing || observer(:cutoff, msg, 0, length(messages))
             break
         elseif time < simulation["current_time"]
             error("Message activation time is in the past.")
         end
-        dequeue!(messages)
+        _remove_head!(messages)
         if time > simulation["current_time"]
             fill_mid_price!(simulation, time - 1, book)
             simulation["current_time"] = time
