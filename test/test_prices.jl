@@ -65,6 +65,29 @@
         @test [o.id for o in b.bids[0.3]] == [9,2]
     end
 
+    @testset "Midpoints preserve finite sums and avoid overflow" begin
+        tiny, largest = nextfloat(0.0), floatmax(Float64)
+        for (bid, ask, tick) in ((99.0, 101.0, 0.0), (100.0, 100.01, 0.01),
+                                 (tiny, 2tiny, 0.0), (2tiny, 3tiny, 0.0),
+                                 (1.0e308, 1.2e308, 0.0), (prevfloat(largest, 2), largest, 0.0))
+            b, owners = Book("ABC", tick), traders()
+            @test isnan(mid_price(b))
+            seed_order!(b, LimitOrder(b, bid, 1, true, 1, 1), owners)
+            @test isnan(mid_price(b))
+            seed_order!(b, LimitOrder(b, ask, 1, false, 2, 2), owners)
+            mid = mid_price(b)
+            @test isfinite(mid) && bid <= mid <= ask
+            if isfinite(ask + bid)
+                @test mid === (ask + bid) / 2.0
+            else
+                @test bid < mid < ask
+                @test mid === Float64((BigFloat(bid) + BigFloat(ask)) / 2)
+            end
+            cancel_order!(owners[1].orders[1], b, owners[1], Dict(), Dict("save_events"=>false))
+            @test isnan(mid_price(b))
+        end
+    end
+
     @testset "NetTrader validates before sizing" begin
         Random.seed!(17)
         b = Book("ABC", 0.01)
