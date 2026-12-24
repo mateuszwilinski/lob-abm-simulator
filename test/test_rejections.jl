@@ -239,6 +239,28 @@ struct UnsupportedOrder <: Order end
         @test isempty(submit(f, f.ask))
     end
 
+    @testset "One depth per snapshot buffer, $depth → $other" for (depth, other) in ((1, 2), (2, 1))
+        f = fixture(:increasing)
+        f.params["levels"] = depth
+        submit(f, market(42, 1))
+        saved = f.sim["snapshots"]
+        @test length(saved) == 2 && all(s -> s isa Snapshot{depth}, saved)
+        f.params["levels"] = other
+        request = market(43, 1)
+        rejected(f, request, "depth")
+        rejected(f, f.ask, "depth", :cancel)
+        rejected(f, f.ask, "depth", :modify)
+        f.params["levels"] = depth
+        @test only(submit(f, request))["exec_size"] == 1
+        @test length(saved) == 4 && all(s -> s isa Snapshot{depth}, saved)
+        f.params["levels"] = other
+        f.sim["snapshots"] = Snapshot[]
+        f.sim["events"] = Event[]
+        @test only(submit(f, market(44, 1)))["exec_size"] == 1
+        @test length(saved) == 4 && length(f.sim["snapshots"]) == 2
+        @test all(s -> s isa Snapshot{other}, f.sim["snapshots"])
+    end
+
     @testset "Recording preflight" begin
         for (target, key, bad) in ((:sim, "current_time", nothing), (:sim, "current_time", 1.5),
                 (:sim, "current_time", 0), (:params, "save_events", 1),

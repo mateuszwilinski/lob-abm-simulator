@@ -37,6 +37,9 @@ function check_recording(sim, params; submission=false)
     storage isa Vector && storage !== events &&
         (Snapshot <: eltype(storage) || Snapshot{levels} <: eltype(storage)) ||
         throw(ArgumentError("snapshots must be a separate vector accepting Snapshot{$levels}"))
+    # Snapshot[] accepts any depth, but its CSV schema comes from the first row.
+    isempty(storage) || (isassigned(storage, 1) && first(storage) isa Snapshot{levels}) ||
+        throw(ArgumentError("Snapshot depth must match the first snapshot in the buffer"))
 end
 
 """
