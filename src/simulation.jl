@@ -19,9 +19,9 @@ function add_new_msgs!(messages::PriorityQueue, new_msgs::Vector{Dict})
 end
 
 """
-    update_mid_price!(simulation, new_time, book)
+    fill_mid_price!(simulation, new_time, book)
 
-Update the mid price state in the simulation state dictionary.
+Fill completed midpoint slots from the current time through `new_time`, inclusive.
 """
 function fill_mid_price!(simulation::Dict, new_time::Int64, book::Book)
     simulation["mid_price"][simulation["current_time"]:new_time] .= mid_price(book)
@@ -40,6 +40,12 @@ empty book. Strategy allocations increment before submission, so gaps are legal.
 Reusing a book preserves its original ID history and ownership binding.
 When saving events, set `"snapshots"` and specify `"levels"` if snapshots are enabled.
 The result contains the mid-price series, current time, last ID and any requested recordings.
+
+The time bounds must be native `Int` values with `1 ≤ initial_time ≤ end_time`.
+All activations through `end_time`, including replies at that time, run before
+returning. Later messages remain queued. The returned clock is `end_time`
+even when the queue empties earlier. Midpoints use absolute time indices and
+reflect the final book at each time. Slots before `initial_time` remain NaN.
 """
 function run_simulation(agents::Dict{Int64, Agent}, book::Book,
                         messages::PriorityQueue, params::Dict)
@@ -48,15 +54,21 @@ end
 
 # The private observer is specialized away for ordinary runs. Only completed
 # actions count as processed, including those returning no new messages.
+# :cutoff observes the first future message without removing it.
 function _run_simulation(agents, book, messages, params, observer)
+    start = get(params, "initial_time", nothing)
+    stop = get(params, "end_time", nothing)
+    start isa Int && stop isa Int && 1 <= start <= stop ||
+        throw(ArgumentError("Expected Int bounds with 1 ≤ initial_time ≤ end_time"))
+
     counter = get(params, "first_id", nothing)
     counter isa Int && counter >= book.highest_id ||
         throw(ArgumentError("first_id must be an Int covering all accepted IDs (>= $(book.highest_id))"))
 
     # initiate simulation state dictionary
     simulation = Dict()
-    simulation["mid_price"] = fill(NaN, params["end_time"])
-    simulation["current_time"] = params["initial_time"]
+    simulation["mid_price"] = fill(NaN, stop)
+    simulation["current_time"] = start
     simulation["last_id"] = counter
     if get(params, "save_events", nothing) === true
         simulation["events"] = Vector{Event}()
@@ -77,25 +89,20 @@ function _run_simulation(agents, book, messages, params, observer)
     end
 
     observer === nothing || observer(:initial, nothing, length(messages), length(messages))
-    # start simulation
-    while !isempty(messages) & (simulation["current_time"] < params["end_time"])
-        # get the next message
-        msg = dequeue!(messages)
-        
-        # check time and update simulation state if needed
-        if msg["activation_time"] > simulation["current_time"]
-            # check if the simulation should end already
-            if msg["activation_time"] > params["end_time"]
-                fill_mid_price!(simulation, params["end_time"], book)
-                simulation["current_time"] = params["end_time"]
-                observer === nothing || observer(:cutoff, msg, 0, length(messages))
-                break
-            end
-            # update mid price and current time
-            fill_mid_price!(simulation, msg["activation_time"]-1, book)
-            simulation["current_time"] = msg["activation_time"]
-        elseif msg["activation_time"] < simulation["current_time"]
-            throw(error("Message activation time is in the past."))
+    # Replies can take precedence over a waiting decision, even at the horizon.
+    while !isempty(messages)
+        msg = first(peek(messages))
+        time = msg["activation_time"]
+        if time > stop
+            observer === nothing || observer(:cutoff, msg, 0, length(messages))
+            break
+        elseif time < simulation["current_time"]
+            error("Message activation time is in the past.")
+        end
+        dequeue!(messages)
+        if time > simulation["current_time"]
+            fill_mid_price!(simulation, time - 1, book)
+            simulation["current_time"] = time
         end
 
         # activate agent according to the priority message
@@ -104,8 +111,8 @@ function _run_simulation(agents, book, messages, params, observer)
         add_new_msgs!(messages, new_msgs)
         observer === nothing || observer(:processed, msg, length(new_msgs), length(messages))
     end
-    # make sure that the last message is included
-    fill_mid_price!(simulation, params["end_time"], book)
-    
+    fill_mid_price!(simulation, stop, book)
+    simulation["current_time"] = stop
+
     return simulation
 end

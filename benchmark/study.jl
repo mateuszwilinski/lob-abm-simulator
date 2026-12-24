@@ -95,8 +95,14 @@ function diagnostic(dir, case, cfg, hashes, expected_final)
     state = X.setup(cfg)
     result = diagnose(state, c)
     @assert result["current_time"] == cfg["end_time"]
-    @assert c.enqueued - c.dequeued == length(state.messages)
-    @assert sum(values(c.actions)) == c.processed
+    @assert c.enqueued == c.processed + length(state.messages)
+    @assert sum(values(c.actions)) == c.processed == c.dequeued
+    if isempty(state.messages)
+        @assert isnothing(c.cutoff_time)
+    else
+        _, (next_time, _) = peek(state.messages)
+        @assert c.cutoff_time == next_time > cfg["end_time"]
+    end
     @assert isequal(expected_final, final_state(state))
     mktempdir() do tmp
         X.export_csv(cfg, result, tmp)
