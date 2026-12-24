@@ -42,13 +42,20 @@ struct UnsupportedOrder <: Order end
             append!(refs, values(d))
             return collect(keys(d))
         end
+        saved = copy(sim)
         for key in ("events", "snapshots")
-            push!(refs, get(sim, key, nothing))
+            buffer = get(sim, key, nothing)
+            push!(refs, buffer)
+            # Compare assignment as well as value without reading undefined slots.
+            if buffer isa Vector
+                saved[key] = [isassigned(buffer, i) ? Some(deepcopy(buffer[i])) : nothing
+                              for i in eachindex(buffer)]
+            end
         end
         state = (book.tick_size, book.seeding, book.best_bid, book.best_ask, side(book.bids), side(book.asks),
                  [(id, active(a)) for (id, a) in agents], active(holder), bindings,
                  book.highest_id, deepcopy(book.accepted_ids),
-                 request isa UnsupportedOrder ? nothing : qty(request), deepcopy(sim), copy(params))
+                 request isa UnsupportedOrder ? nothing : qty(request), saved, copy(params))
         return (; refs, state)
     end
 
@@ -353,6 +360,52 @@ struct UnsupportedOrder <: Order end
         @test only(submit(f, market(44, 1)))["exec_size"] == 1
         @test length(saved) == 4 && length(f.sim["snapshots"]) == 2
         @test all(s -> s isa Snapshot{other}, f.sim["snapshots"])
+    end
+
+    @testset "Recording buffers and observations, $policy" for policy in (:general, :increasing)
+        for (events, snaps) in ((Event[], Snapshot[]), (Event{Int,Float64}[], Snapshot{2}[]),
+                                (Any[], Any[]))
+            f = fixture(policy)
+            f.sim["events"], f.sim["snapshots"] = events, snaps
+            submit(f, bid(42, 1))
+            f.sim["current_time"] = 2
+            modify_order!(f.ask, 3, f.book, f.agents[1], f.params, f.sim)
+            cancel_order!(f.ask, f.book, f.agents[1], f.sim, f.params)
+            @test events == [Event(1, 4, 41, 1, 101.0, false, 1, 42, 2),
+                             Event(1, 1, 42, 0, 101.0, true, 2),
+                             Event(2, 2, 41, 3, 101.0, false, 1),
+                             Event(2, 3, 41, 3, 101.0, false, 1)]
+            @test all(s -> s isa Snapshot{2}, snaps)
+            @test [s.ask_volumes[1] for s in snaps] == [4, 4, 3, 0]
+            @test isequal([s.ask_prices[1] for s in snaps], [101.0, 101.0, 101.0, NaN])
+        end
+    end
+
+    @testset "Recheck recording after a fill, $policy" for policy in (:general, :increasing)
+        for (target, key, bad, reason) in (
+                (:sim, "current_time", 0, "current_time"),
+                (:params, "save_events", false, "require save_events"),
+                (:params, "snapshots", 1, "Bool"),
+                (:params, "levels", 1, "depth"),
+                (:sim, "events", Event{Int,Float32}[], "events"),
+                (:sim, "snapshots", Snapshot{1}[], "separate vector"),
+                (:sim, "snapshots", :alias, "separate vector"),
+                (:sim, "snapshots", Any[1], "depth"),
+                (:sim, "snapshots", Vector{Snapshot}(undef, 1), "depth"))
+            f = fixture(policy)
+            bad === :alias && (f.sim["events"] = Any[])
+            submit(f, bid(42, 1))
+            dict = target == :sim ? f.sim : f.params
+            original = dict[key]
+            dict[key] = bad === :alias ? f.sim["events"] : bad
+            request = bid(43, 1)
+            rejected(f, request, reason)
+            rejected(f, f.ask, reason, :cancel)
+            rejected(f, f.ask, reason, :modify)
+            dict[key] = original
+            @test only(submit(f, request))["exec_size"] == 1
+            @test length(f.sim["events"]) == length(f.sim["snapshots"]) == 4
+        end
     end
 
     @testset "Recording preflight" begin
