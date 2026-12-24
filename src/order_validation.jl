@@ -15,6 +15,10 @@ function check_fields(book, o)
     end
 end
 
+# Compare the depth without constructing a new parametric type on every call.
+matches_depth(::Snapshot{N}, levels) where N = N === levels
+matches_depth(_, levels) = false
+
 function check_recording(sim, params; submission=false)
     save = get(params, "save_events", nothing)
     save isa Bool || throw(ArgumentError("save_events must be a Bool"))
@@ -27,7 +31,7 @@ function check_recording(sim, params; submission=false)
     end
     save || return
     events = get(sim, "events", nothing)
-    events isa Vector && Event{Int,Float64} <: eltype(events) ||
+    events isa Vector{Event} || (events isa Vector && Event{Int,Float64} <: eltype(events)) ||
         throw(ArgumentError("events must be a vector accepting Event{Int,Float64}"))
     snapshots || return
     levels = get(params, "levels", nothing)
@@ -36,10 +40,10 @@ function check_recording(sim, params; submission=false)
         throw(ArgumentError("levels must be a positive Int with a representable snapshot size"))
     storage = get(sim, "snapshots", nothing)
     storage isa Vector && storage !== events &&
-        (Snapshot <: eltype(storage) || Snapshot{levels} <: eltype(storage)) ||
+        (storage isa Vector{Snapshot} || Snapshot <: eltype(storage) || Snapshot{levels} <: eltype(storage)) ||
         throw(ArgumentError("snapshots must be a separate vector accepting Snapshot{$levels}"))
     # Snapshot[] accepts any depth, but its CSV schema comes from the first row.
-    isempty(storage) || (isassigned(storage, 1) && first(storage) isa Snapshot{levels}) ||
+    isempty(storage) || (isassigned(storage, 1) && matches_depth(first(storage), levels)) ||
         throw(ArgumentError("Snapshot depth must match the first snapshot in the buffer"))
 end
 

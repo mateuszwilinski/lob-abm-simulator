@@ -12,7 +12,13 @@ end
 Return mid price of current state limit order book.
 """
 function mid_price(book::Book)
-    return (book.best_ask + book.best_bid) / 2.0
+    bid, ask = book.best_bid, book.best_ask
+    total = ask + bid
+    # Halve first only on overflow. Doing so for tiny quotes can lose precision.
+    if isinf(total) && isfinite(bid) && isfinite(ask)
+        return bid / 2.0 + ask / 2.0
+    end
+    return total / 2.0
 end
 
 """
