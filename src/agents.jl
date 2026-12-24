@@ -1,5 +1,3 @@
-abstract type Agent end
-
 struct Trader{T <: Integer} <: Agent
     id::T
     orders::Dict{T, LimitOrder}

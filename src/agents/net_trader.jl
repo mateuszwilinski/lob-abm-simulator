@@ -77,7 +77,7 @@ function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
     
     # agent trades
     if msg["action"] == "MARKET_ORDER"
-        simulation["last_id"] += 1
+        id = next_order_id!(simulation)
         expected_size = round(Int64, max(1, randn() * agent.size_sigma + agent.size))
         if isnothing(msg["info"])
             push!(msgs, self_msg(msg, agent.market_rate))
@@ -89,13 +89,13 @@ function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
         if order_size >= 1
             msg["is_bid"] = side
             append!(msgs, msgs_to_neigbors(agent, msg))
-            order = MarketOrder(order_size, side, simulation["last_id"], agent.id, book.symbol)
+            order = MarketOrder(order_size, side, id, agent.id, book.symbol)
             matching_msgs = pass_order!(book, order, agents, simulation, params)
             update_budget!(agent.budget, order, matching_msgs)
             append!(msgs, matching_msgs)
         end
     elseif msg["action"] == "LIMIT_ORDER"
-        simulation["last_id"] += 1
+        id = next_order_id!(simulation)
         expected_size = round(Int64, max(1, randn() * agent.size_sigma + agent.size))
         price = mid_price(book)
         if isnan(price)
@@ -113,7 +113,7 @@ function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
         if order_size >= 1
             msg["is_bid"] = side
             append!(msgs, msgs_to_neigbors(agent, msg))
-            order = LimitOrder(price, order_size, side, simulation["last_id"], agent.id, book.symbol;
+            order = LimitOrder(price, order_size, side, id, agent.id, book.symbol;
                                tick_size=book.tick_size)
             matching_msgs = pass_order!(book, order, agents, simulation, params)
             update_budget!(agent.budget, order, matching_msgs)

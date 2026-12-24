@@ -1,19 +1,22 @@
 """
     pass_order!(book, order, agents, sim, params)
 
-Passes an "order" to the "book" and save it if necessary.
-Returns messages to be sent to affected agents.
+Submit a market or limit order constructed with its own quantity. Validate
+the request and recording settings before matching. Every accepted ID stays
+reserved even when the order never rests. Return updates in fill order.
 """
 function pass_order!(book::Book, order::Order, agents::Dict{Int64, Agent}, sim::Dict, params::Dict)
-    # add order to the book and get matched orders
+    check_recording(sim, params; submission=true)
+    owner = check_new_order!(book, order, agents)
     msgs = add_order!(book, order, sim, params)
 
     # remove the matched orders from the agent's orders
     remove_matched_orders!(msgs, agents)
+    register_id!(book, order.id)
 
     # decide what to do with the remaining order
     if get_size(order) > 0
-        remaining_order!(order, agents[order.agent], book)
+        remaining_order!(order, owner, book)
     end
 
     # save order if requested
@@ -29,45 +32,55 @@ function pass_order!(book::Book, order::Order, agents::Dict{Int64, Agent}, sim::
 end
 
 """
-    remaining_order!(order, agent)
+    seed_order!(book, order, agents; update_quotes=true)
 
-Add remaining limit "order" to the "agent" orders.
+Register one initial limit order without matching or recording. For a batch
+use `update_quotes=false` and refresh both quotes before any book operation.
 """
-function remaining_order!(order::LimitOrder, agent::Agent, book::Book)
+function seed_order!(book::Book, order::Order, agents::Dict{Int,Agent}; update_quotes::Bool=true)
+    order isa LimitOrder || throw(ArgumentError("Seed must be a limit order"))
+    owner = check_new_order!(book, order, agents)
+    register_id!(book, order.id)
+    remaining_order!(order, owner, book, update_quotes)
+end
+
+# Internal insertion for a validated seed or accepted limit remainder.
+function remaining_order!(order::LimitOrder, agent::Agent, book::Book, update_quotes=true)
     if order.is_bid
         place_order!(book.bids, order)
-        if !(order.price <= book.best_bid)  # This form is in case of best_bid==NaN
+        if update_quotes && !(order.price <= book.best_bid)  # includes an empty side
             update_best_bid!(book)
         end
     else
         place_order!(book.asks, order)
-        if !(order.price >= book.best_ask)  # This form is in case of best_bid==NaN
+        if update_quotes && !(order.price >= book.best_ask)
             update_best_ask!(book)
         end
     end
     agent.orders[order.id] = order
 end
 
-"""
-    remaining_order!(order, agent)
+remaining_order!(::MarketOrder, ::Agent, ::Book) = nothing
 
-Placeholder for potential actions regarding remaining market order.
-"""
-function remaining_order!(order::MarketOrder, agent::Agent, book::Book)
-    nothing
+function checked_level(side, price)
+    level = get(side, price, nothing)
+    !isnothing(level) && !isempty(level) || error("Missing or empty best level at $price")
+    return level
 end
 
 """
     add_order!(book, order, sim, params)
 
-Adds (limit) "order" to the "book" and returns the matched orders.
+Internal matching stage for a validated request on a bound book. The caller
+handles ID registration, owner cleanup and any remainder.
 """
 function add_order!(book::Book, order::Order, sim::Dict, params::Dict)
     msgs = Vector{Dict}()
     if order.is_bid
+        isnan(book.best_ask) == isempty(book.asks) || error("Inconsistent best ask")
         while is_buy_volume_available(book, order)
             append!(msgs, match_order!(
-                                book.asks[book.best_ask],
+                                checked_level(book.asks, book.best_ask),
                                 book.asks,
                                 book,
                                 update_best_ask!,
@@ -77,9 +90,10 @@ function add_order!(book::Book, order::Order, sim::Dict, params::Dict)
                                 ))
         end
     else
+        isnan(book.best_bid) == isempty(book.bids) || error("Inconsistent best bid")
         while is_sell_volume_available(book, order)
             append!(msgs, match_order!(
-                                book.bids[book.best_bid],
+                                checked_level(book.bids, book.best_bid),
                                 book.bids,
                                 book,
                                 update_best_bid!,
@@ -135,10 +149,8 @@ end
 """
     match_order!(book_level, book_side, book, update_side, order, sim, params)
 
-Matches "order" (market or limit) to a specific "book_level",
-on a "book.side" in the "book". Note that at this point there are
-no checks whether the level is on the correct side and has
-the correct price.
+Match a validated incoming order at the selected best price, checking
+the ownership and location of each passive order before its execution.
 """
 function match_order!(
                 book_level::OrderedSet{LimitOrder},
@@ -150,8 +162,12 @@ function match_order!(
                 params::Dict
                 )
     msgs = Vector{Dict}()
+    price = order.is_bid ? book.best_ask : book.best_bid
     while !isempty(book_level) && get_size(order) > 0
         passive = first(book_level)
+        passive isa LimitOrder{Int,Float64} || error("Invalid passive order type at $price")
+        check_passive(book, passive, !order.is_bid, price)
+        passive.size === order.size && error("Incoming and passive orders share a size reference")
         execution_size = min(get_size(order), get_size(passive))
         order.size[] -= execution_size
         passive.size[] -= execution_size
@@ -225,9 +241,9 @@ end
 """
     place_order!(book_side, order)
 
-Places an "order" on "book_side". Note that
-at this point there are no checks on whether
-the side is correct.
+Low-level queue insertion only. Does not validate the side, update quotes,
+register IDs or update ownership. Prefer `seed_order!` for setup. For manual
+setup, populate the corresponding owner maps and call `adopt_book!` once.
 """
 function place_order!(book_side::Dict{Float64, OrderedSet{LimitOrder}},
                       order::LimitOrder)
@@ -249,7 +265,8 @@ function remove_matched_orders!(msgs::Vector{Dict}, agents::Dict{Int64, Agent})
     for i in 0:(n - 1)
         msg = msgs[i == 0 ? n : i]
         if msg["order_size"] == 0
-            delete!(agents[msg["recipient"]].orders, msg["order_id"])
+            removed = pop!(agents[msg["recipient"]].orders, msg["order_id"], nothing)
+            isnothing(removed) && error("Missing matched order during owner cleanup")
         end
     end
 end

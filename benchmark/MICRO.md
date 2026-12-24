@@ -15,6 +15,7 @@ is run here. The probes use only the traders and their ordered neighbors.
 Each case warms up once. A repetition times one operation or batch with
 Julia's `@timed`, including the return value. Fixture construction, mutable
 state reset, RNG seeding, result checks and cleanup happen outside the timer.
+The matching fixtures bind owners and seed an increasing-ID book before timing.
 Read-only inputs can be reused. Temporary CSV writes include opening and
 closing each file. No extra packages are required.
 

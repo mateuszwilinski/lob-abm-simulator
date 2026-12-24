@@ -19,7 +19,7 @@ function main()
     end
 
     # Traders use the fundamental price until there are quotes on both sides.
-    book = Book("ABC", 0.01)
+    book = Book("ABC", 0.01; id_policy=:increasing)
     end_time = 100
     params = Dict{String, Any}(
         "initial_time" => 1,

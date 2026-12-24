@@ -15,7 +15,7 @@ function main()
     )
 
     # The market maker posts the first quotes at the start of the simulation.
-    book = Book("ABC", 0.01)
+    book = Book("ABC", 0.01; id_policy=:increasing)
     end_time = 100
     params = Dict{String, Any}(
         "initial_time" => 1,

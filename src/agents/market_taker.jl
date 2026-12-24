@@ -79,8 +79,8 @@ function action!(agent::MarketTaker, book::Book, agents::Dict{Int64, Agent},
         response["activation_time"] += activation_time_diff
         push!(msgs, response)
     elseif msg["action"] == "MARKET_ORDER"
-        simulation["last_id"] += 1
-        order = MarketOrder(msg["chunk"], msg["is_bid"], simulation["last_id"], agent.id, book.symbol)
+        id = next_order_id!(simulation)
+        order = MarketOrder(msg["chunk"], msg["is_bid"], id, agent.id, book.symbol)
         matching_msgs = pass_order!(book, order, agents, simulation, params)
         append!(msgs, matching_msgs)
     else

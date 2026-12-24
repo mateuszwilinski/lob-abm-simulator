@@ -156,6 +156,20 @@ include("matching/checks.jl")
         end
     end
 
+    @testset "Increasing IDs with gaps" begin
+        s = M.fixture(0, 5; id_policy=:increasing)
+        M.step!(s, limit(2, 1, false, 101.0, 5))
+        M.step!(s, limit(4, 1, false, 101.0, 3))
+        change(s, :reduce, 2, 2)
+        out = M.step!(s, market(7, 1, true, 4))
+        @test [msg["order_id"] for msg in out.msgs] == [4, 2]
+        change(s, :cancel, 2)
+        @test M.step!(s, market(8, 2, true, 1)).remainder == 1
+        M.step!(s, limit(10, 2, true, 100.0, 3))
+        @test M.step!(s, limit(17, 3, false, 99.0, 4)).remainder == 1
+        @test s.book.highest_id == 17 && isnothing(s.book.accepted_ids)
+    end
+
     @testset "Differential seed $seed" for seed in 1:10
         result = M.run_seed(seed, 200)
         @test result.limits + result.markets + result.cancels + result.reductions == 200

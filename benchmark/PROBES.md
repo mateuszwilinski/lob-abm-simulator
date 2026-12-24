@@ -40,18 +40,21 @@ order trades against a malformed level.
 Unless stated otherwise, the starting ask is order 41, owner 1, size 5 at
 101 on ABC. The valid owners are 1 and 2. Recording includes two levels.
 
-- **Late failure.** Buy six units at 101 for owner 99. Inspect
-  `unknown_limit_6` for the execution and changed passive state before the
-  exception. Compare with `unknown_limit_5` and the market equivalents.
+- **Unknown owner.** Buy six units at 101 for owner 99. Compare
+  `unknown_limit_6` with `unknown_limit_5` and the market equivalents.
+  Each should raise `ArgumentError` before any execution.
 - **Cancellation history.** Pass a bid for owner 2 of size 2 at 99 with
   ID 41 to cancellation for owner 1. Compare the order removed with the
   fields of the appended type-3 event in `cancel_substitute`.
 - **Stale amendment.** Add ask 7 at 101 for owner 2, cancel order 41, then
   reduce the cancelled object to three units. Check the second queue
   position against the active owner entries in `modify_cancelled`.
-- **Duplicate identity.** A crossing order reusing ID 41 for owner 1 can
-  produce identical passive and aggressive IDs in `duplicate_crossing`.
-  This malformed request violates the distinct-order rule for self-trades.
+- **Duplicate identity.** A crossing order reusing ID 41 for owner 1 in
+  `duplicate_crossing` should fail before matching. Distinct orders from
+  the same agent can still trade.
 
-The invalid tick cases construct `Book` and `LimitOrder` directly. The
-experiment configuration layer separately validates tick settings.
+On rejection the request, queues, owner entries and recordings should all
+remain unchanged. The lock and depth probes deliberately insert raw orders
+for observation only. The invalid tick cases construct `Book` and
+`LimitOrder` directly. A nonfinite rounded price fails the submission check.
+The experiment configuration layer separately validates tick settings.

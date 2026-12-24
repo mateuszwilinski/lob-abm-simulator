@@ -29,6 +29,12 @@ owner map once the public call returns. It checks all price levels and signed
 volumes independently of dictionary traversal. The quantity ledger accounts
 for each order's incoming and later passive fills, reductions, cancellations,
 expired market volume and live remainder. Total traded units count fills once.
+The adapter also checks the registered owner dictionaries and accepted IDs,
+including retired orders. Shuffled streams use the default general policy.
+The package tests also replay increasing IDs with gaps against the same
+reference. The [rejection tests](../test/test_rejections.jl) save both
+quantities and handles, queue and owner iteration order, registry bindings,
+quotes, ID history and recordings before invalid calls.
 
 All seeds record five levels. Seeds 1–3 also run with recording off, events
 alone and two levels. Those repeats do not add to the totals in `coverage.csv`.

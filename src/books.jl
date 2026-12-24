@@ -1,18 +1,35 @@
+# Built-in strategies use Integer keys, while Trader also uses Int.
+const OwnerOrders = Union{Dict{Int,LimitOrder}, Dict{Integer,LimitOrder}}
+
 mutable struct Book{T <: Real}
     bids::Dict{T, OrderedSet{LimitOrder}}
     asks::Dict{T, OrderedSet{LimitOrder}}
     best_bid::T
     best_ask::T
     symbol::String
-    tick_size::T  # TODO: do we really need tick size here?
+    tick_size::T
+    registry::Union{Nothing,Dict{Int,Agent}}
+    owners::Union{Nothing,Dict{Int,OwnerOrders}}
+    const accepted_ids::Union{Nothing,Set{Int}}
+    highest_id::Int
 end
 
-"""Create an empty order book for `symbol`. A tick size of 0.0 leaves prices unrounded."""
-function Book(symbol::String, tick_size::Float64)
+"""
+    Book(symbol, tick_size; id_policy=:general)
+
+Create an empty book. A zero tick leaves prices unrounded. The default policy
+remembers every accepted ID, in any arrival order. Built-in simulations use
+`:increasing`, which retains only the maximum and allows gaps. Each run needs
+a fresh book and fresh agent order dictionaries.
+"""
+function Book(symbol::String, tick_size::Float64; id_policy=:general)
+    id_policy === :general || id_policy === :increasing ||
+        throw(ArgumentError("Unknown ID policy: $id_policy"))
     return Book(
         Dict{Float64, OrderedSet{LimitOrder}}(),
         Dict{Float64, OrderedSet{LimitOrder}}(),
         NaN, NaN, symbol, tick_size,
+        nothing, nothing, id_policy === :general ? Set{Int}() : nothing, 0,
     )
 end
 

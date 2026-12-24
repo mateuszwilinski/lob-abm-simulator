@@ -27,7 +27,7 @@ end
 @testset "Network trading" begin
     Random.seed!(17)
     params = integration_params(snapshots = false)
-    book = Book("ABC", params["tick_size"])
+    book = Book("ABC", params["tick_size"]; id_policy=:increasing)
     agents = Dict{Int, Agent}()
     for i in 1:4
         agents[i] = NetTrader(i, 2.0, 3.0, 10.0, 16.0, 0.5, 2, 0.5, Budget(1000, 100000.0))
@@ -45,7 +45,7 @@ end
 @testset "Heterogeneous trading with snapshots" begin
     Random.seed!(23)
     params = integration_params(snapshots = true)
-    book = Book("ABC", params["tick_size"])
+    book = Book("ABC", params["tick_size"]; id_policy=:increasing)
     agents = Dict{Int, Agent}(
         1 => NoiseTrader(1, 2.0, 6.0, 12.0, 0.2, 2, 0.5),
         2 => MarketMaker(2, 5.0, 3, 0.25, 5),

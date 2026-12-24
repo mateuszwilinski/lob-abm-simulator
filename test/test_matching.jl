@@ -12,8 +12,7 @@ function matching_fixture()
         LimitOrder(10.0, 200, true, 5, 4, "ABC"),
         LimitOrder(10.0, 100, true, 6, 5, "ABC"),
     )
-        place_order!(order.is_bid ? book.bids : book.asks, order)
-        agents[order.agent].orders[order.id] = order
+        seed_order!(book, order, agents; update_quotes=false)
     end
     update_best_bid!(book)
     update_best_ask!(book)
