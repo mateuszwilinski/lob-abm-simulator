@@ -22,7 +22,8 @@ struct UnsupportedOrder <: Order end
     # to detect mutations. Preserve iteration order in queues and dictionaries.
     function capture(f, request, holder)
         (; book, agents, sim, params) = f
-        refs = Any[book.registry, book.owners, book.accepted_ids]
+        refs = Any[book.registry, book.owners, book.accepted_ids, book.live_sizes]
+        append!(refs, book.live_sizes)
         function qty(o)
             push!(refs, o, o.size)
             return get_size(o)
@@ -209,6 +210,21 @@ struct UnsupportedOrder <: Order end
         if policy == :general
             @test f.book.accepted_ids == Set((7, 41, 45))
         end
+    end
+
+    @testset "Shared quantity across distinct IDs, $policy" for policy in (:general, :increasing)
+        f = fixture(policy)
+        later = LimitOrder(102.0, 5, false, 44, 1, "ABC")
+        seed_order!(f.book, later, f.agents)
+        # Raw field constructors can borrow a later passive's quantity. Even
+        # the first fill would change the later order via the incoming Ref.
+        rejected(f, MarketOrder(later.size, true, 50, 2, "ABC"), "size")
+        rejected(f, LimitOrder(99.0, later.size, true, 50, 2, "ABC"), "size")
+        rejected(f, LimitOrder(102.0, f.ask.size, false, 50, 1, "ABC"), "size", :seed)
+        @test [m["exec_size"] for m in submit(f, market(50, 6))] == [5, 1]
+        @test only(f.book.live_sizes) === later.size
+        cancel_order!(later, f.book, f.agents[1], f.sim, f.params)
+        @test isempty(f.book.live_sizes)
     end
 
     @testset "Registry validation" begin

@@ -91,7 +91,9 @@ Use the same `Dict{Int,Agent}` throughout a run. Keys must match positive
 agent IDs and each agent must own a distinct orders dictionary. Construct
 each new order with its own positive `Int` quantity and the book symbol.
 Supply finite `Float64` limit prices. Keep the original handles and let
-the engine mutate their quantities.
+the engine mutate their quantities. The book tracks which mutable quantities
+are live. A raw constructor that reuses a resting order's size reference for
+a different submission is rejected before matching.
 
 ```julia
 using LOBABMSimulator

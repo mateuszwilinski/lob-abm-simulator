@@ -63,7 +63,7 @@ function adopt_book!(book::Book, agents::Dict{Int,Agent})
         total += length(orders)
     end
     ids = Set{Int}()
-    quantities = Base.IdSet()
+    quantities = Base.IdSet{Base.RefValue{Int}}()
     for (bid, side) in ((true, book.bids), (false, book.asks)), (price, level) in side
         isempty(level) && throw(ArgumentError("Empty seed level at $price"))
         for o in level
@@ -80,6 +80,7 @@ function adopt_book!(book::Book, agents::Dict{Int,Agent})
     end
     length(ids) == total || throw(ArgumentError("Surplus owner orders in initial registry"))
 
+    book.live_sizes = quantities
     book.registry = agents
     book.owners = owners
     book.highest_id = maximum(ids; init=0)
@@ -105,6 +106,7 @@ function check_new_order!(book, o, agents)
     elseif o.id in ids
         throw(ArgumentError("Order ID $(o.id) already accepted"))
     end
+    o.size in book.live_sizes && throw(ArgumentError("Order size reference already in use"))
     agent = get(agents, o.agent, nothing)
     isnothing(agent) && throw(ArgumentError("Unknown order owner $(o.agent)"))
     if isnothing(book.registry)
@@ -126,7 +128,7 @@ end
 # Check only the selected FIFO head. A later damaged level stops the run,
 # without rolling back earlier executions.
 function check_passive(book, passive, bid, price)
-    get_size(passive) > 0 &&
+    get_size(passive) > 0 && passive.size in book.live_sizes &&
         passive.is_bid == bid && isequal(passive.price, price) && passive.symbol == book.symbol ||
         error("Invalid passive order $(passive.id) at $price")
     orders = get(book.owners, passive.agent, nothing)
@@ -153,7 +155,7 @@ function live_order(book, order, agent)
     side = live.is_bid ? book.bids : book.asks
     level = get(side, live.price, nothing)
     isnothing(level) && error("Missing price queue for live order $(live.id)")
-    live.symbol == book.symbol && get_size(live) > 0 && live in level ||
+    live.symbol == book.symbol && get_size(live) > 0 && live.size in book.live_sizes && live in level ||
         error("Corrupt live order $(live.id) or price queue")
     return live, level
 end

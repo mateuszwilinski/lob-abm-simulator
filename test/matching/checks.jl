@@ -76,6 +76,8 @@ function audit(state)
         owner == agent.id == o.agent && id == o.id && get(live, id, nothing) === o ||
             error("surplus or wrong owner entry $owner/$id")
     end
+    check("live size references", length(live), length(book.live_sizes))
+    all(o.size in book.live_sizes for o in values(live)) || error("missing live size reference")
     check("FIFO by price", queues(model), actual)
     depth = market_depth(book)
     expected = RefBook.depth(model)

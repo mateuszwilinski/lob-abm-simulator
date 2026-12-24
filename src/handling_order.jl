@@ -57,6 +57,7 @@ function remaining_order!(order::LimitOrder, agent::Agent, book::Book, update_qu
             update_best_ask!(book)
         end
     end
+    push!(book.live_sizes, order.size)
     agent.orders[order.id] = order
 end
 
@@ -167,12 +168,12 @@ function match_order!(
         passive = first(book_level)
         passive isa LimitOrder{Int,Float64} || error("Invalid passive order type at $price")
         check_passive(book, passive, !order.is_bid, price)
-        passive.size === order.size && error("Incoming and passive orders share a size reference")
         execution_size = min(get_size(order), get_size(passive))
         order.size[] -= execution_size
         passive.size[] -= execution_size
 
         filled = get_size(passive) == 0
+        filled && delete!(book.live_sizes, passive.size)
         level_exhausted = filled && length(book_level) == 1
         if level_exhausted
             delete!(book_side, passive.price)

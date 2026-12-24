@@ -17,6 +17,7 @@ function cancel_order!(order::Order, book::Book, agent::Agent, simulation::Dict,
             update_best_ask!(book)
         end
     end
+    delete!(book.live_sizes, live.size)
     delete!(agent.orders, live.id)
     if parameters["save_events"]
         save_cancel!(simulation, live)
