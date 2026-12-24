@@ -67,9 +67,9 @@ function action!(agent::NoiseTrader, book::Book, agents::Dict{Int64, Agent},
     
     # agent trades
     if msg["action"] == "MARKET_ORDER"
-        simulation["last_id"] += 1
+        id = next_order_id!(simulation)
         order_size = round(Int64, max(1, randn()*agent.size_sigma + agent.size))
-        order = MarketOrder(order_size, rand(Bool), simulation["last_id"], agent.id, book.symbol)
+        order = MarketOrder(order_size, rand(Bool), id, agent.id, book.symbol)
         matching_msgs = pass_order!(book, order, agents, simulation, params)
         append!(msgs, matching_msgs)
 
@@ -80,9 +80,9 @@ function action!(agent::NoiseTrader, book::Book, agents::Dict{Int64, Agent},
             price = params["fundamental_dynamics"][simulation["current_time"]]
         end
         price += randn() * agent.sigma
-        simulation["last_id"] += 1
+        id = next_order_id!(simulation)
         order_size = round(Int64, max(1, randn()*agent.size_sigma + agent.size))
-        order = LimitOrder(price, order_size, rand(Bool), simulation["last_id"], agent.id, book.symbol;
+        order = LimitOrder(price, order_size, rand(Bool), id, agent.id, book.symbol;
                            tick_size=book.tick_size)
         matching_msgs = pass_order!(book, order, agents, simulation, params)
         append!(msgs, matching_msgs)

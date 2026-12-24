@@ -1,3 +1,11 @@
+# Allocation can leave gaps (e.g. a NetTrader with insufficient budget).
+# The book registers only orders that actually reach the engine.
+function next_order_id!(simulation)
+    id = get(simulation, "last_id", nothing)
+    id isa Int && id >= 0 || throw(ArgumentError("last_id must be a nonnegative Int"))
+    simulation["last_id"] = Base.checked_add(id, 1)
+end
+
 """
     add_new_msgs(messages, new_msgs)
 
@@ -27,6 +35,9 @@ The agents, book and queue are mutated. Use fresh instances for independent runs
 
 The parameter dictionary supplies `"initial_time"`, `"end_time"`, `"first_id"`
 (the initial order ID counter), `"fundamental_dynamics"` and `"save_events"`.
+The counter starts at or above the highest accepted ID, or zero for an
+empty book. Strategy allocations increment before submission, so gaps are legal.
+Reusing a book preserves its original ID history and ownership binding.
 When saving events, set `"snapshots"` and specify `"levels"` if snapshots are enabled.
 The result contains the mid-price series, current time, last ID and any requested recordings.
 """
@@ -38,17 +49,25 @@ end
 # The private observer is specialized away for ordinary runs. Only completed
 # actions count as processed, including those returning no new messages.
 function _run_simulation(agents, book, messages, params, observer)
+    counter = get(params, "first_id", nothing)
+    counter isa Int && counter >= book.highest_id ||
+        throw(ArgumentError("first_id must be an Int covering all accepted IDs (>= $(book.highest_id))"))
+
     # initiate simulation state dictionary
     simulation = Dict()
     simulation["mid_price"] = fill(NaN, params["end_time"])
     simulation["current_time"] = params["initial_time"]
-    simulation["last_id"] = params["first_id"]
-    if params["save_events"]
+    simulation["last_id"] = counter
+    if get(params, "save_events", nothing) === true
         simulation["events"] = Vector{Event}()
-        if params["snapshots"]
+        if get(params, "snapshots", nothing) === true
             simulation["snapshots"] = Vector{Snapshot}()
         end
     end
+
+    check_recording(simulation, params; submission=true)
+    isnothing(book.registry) && bind_empty!(book, agents)
+    book.registry === agents || throw(ArgumentError("Different owner registry"))
 
     # initiate agents
     for (_, agent) in agents

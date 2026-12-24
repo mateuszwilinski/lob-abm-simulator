@@ -18,9 +18,9 @@ mutable struct Account
     expired::Int
 end
 
-function fixture(scale=0, mode=5)
+function fixture(scale=0, mode=5; id_policy=:general)
     tick = scale == 0 ? 0.0 : 1 / scale
-    book = Book("ABC", tick)
+    book = Book("ABC", tick; id_policy)
     agents = Dict{Int,Agent}(i => Trader(i, Dict{Int,LimitOrder}()) for i in 1:6)
     sim = Dict{String,Any}("current_time"=>1, "events"=>Event[], "snapshots"=>Snapshot[])
     params = Dict{String,Any}("save_events"=>mode >= 0, "snapshots"=>mode > 0, "levels"=>mode)
@@ -43,6 +43,11 @@ end
 
 function audit(state)
     (; book, agents, model, accounts) = state
+    book.registry === agents && length(book.owners) == length(agents) ||
+        error("wrong registry")
+    all(book.owners[id] === a.orders for (id, a) in agents) || error("detached owner map")
+    check("highest accepted ID", maximum(keys(accounts); init=0), book.highest_id)
+    isnothing(book.accepted_ids) || check("all accepted IDs", keys(accounts), book.accepted_ids)
     bid = isempty(book.bids) ? NaN : maximum(keys(book.bids))
     ask = isempty(book.asks) ? NaN : minimum(keys(book.asks))
     check("best quotes", (bid, ask), (book.best_bid, book.best_ask))
@@ -71,6 +76,8 @@ function audit(state)
         owner == agent.id == o.agent && id == o.id && get(live, id, nothing) === o ||
             error("surplus or wrong owner entry $owner/$id")
     end
+    check("live size references", length(live), length(book.live_sizes))
+    all(o.size in book.live_sizes for o in values(live)) || error("missing live size reference")
     check("FIFO by price", queues(model), actual)
     depth = market_depth(book)
     expected = RefBook.depth(model)

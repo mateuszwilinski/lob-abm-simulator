@@ -53,10 +53,8 @@ function action!(agent::MarketMaker, book::Book, agents::Dict{Int64, Agent},
     # agent trades
     if msg["action"] == "LADDER_ORDERS"
         # cancel previous ladder
-        if !isempty(agent.orders)
-            for o in values(agent.orders)
-                cancel_order!(o, book, agent, simulation, params)
-            end
+        for o in collect(values(agent.orders))
+            cancel_order!(o, book, agent, simulation, params)
         end
 
         # build new ladder
@@ -68,15 +66,15 @@ function action!(agent::MarketMaker, book::Book, agents::Dict{Int64, Agent},
         end
         for k in 0:agent.K
             # ask ladder step
-            simulation["last_id"] += 1
-            order = LimitOrder(ask + k * agent.q, agent.size, false, simulation["last_id"], agent.id, book.symbol;
+            id = next_order_id!(simulation)
+            order = LimitOrder(ask + k * agent.q, agent.size, false, id, agent.id, book.symbol;
                                tick_size=book.tick_size)
             matching_msgs = pass_order!(book, order, agents, simulation, params)
             append!(msgs, matching_msgs)
 
             # bid ladder step
-            simulation["last_id"] += 1
-            order = LimitOrder(bid - k * agent.q, agent.size, true, simulation["last_id"], agent.id, book.symbol;
+            id = next_order_id!(simulation)
+            order = LimitOrder(bid - k * agent.q, agent.size, true, id, agent.id, book.symbol;
                                tick_size=book.tick_size)
             matching_msgs = pass_order!(book, order, agents, simulation, params)
             append!(msgs, matching_msgs)

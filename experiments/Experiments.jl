@@ -64,8 +64,7 @@ function fill_book!(book, agents, cfg)
         owner = rand(owners)
         order = LimitOrder(price, cfg["init_size"], price < cfg["fundamental_price"],
                            id, owner, book.symbol; tick_size=book.tick_size)
-        place_order!(order.is_bid ? book.bids : book.asks, order)
-        agents[owner].orders[id] = order
+        seed_order!(book, order, agents; update_quotes=false)
     end
     update_best_bid!(book)
     update_best_ask!(book)
@@ -86,7 +85,7 @@ function setup(cfg)
     agents = make_agents(cfg["groups"])
     edges = cfg["family"] == "net" ? connect!(agents, cfg) : 0
     Random.seed!(cfg["seed"])
-    book = Book(cfg["symbol"], cfg["tick_size"])
+    book = Book(cfg["symbol"], cfg["tick_size"]; id_policy=:increasing)
     fill_book!(book, agents, cfg)
     return (; agents, book, messages=PriorityQueue(), params, edges)
 end

@@ -111,6 +111,9 @@
         check_live(f, sibling)
         f.sim["current_time"] = 8
         before = deepcopy(f.sim)
+        reuse = LimitOrder(100.0, 2, false, 11, 1, "ABC")
+        @test_throws "ID" pass_order!(f.book, reuse, f.agents, f.sim, f.params)
+        @test reuse.size[] == 2 && !haskey(agent.orders, 11)
         @test isempty(LOBABMSimulator.action!(agent, f.book, f.agents, f.params, f.sim, expiry))
         @test isequal(before, f.sim)
         check_live(f, sibling)

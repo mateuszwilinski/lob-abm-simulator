@@ -78,10 +78,10 @@ function action!(agent::Fundamentalist, book::Book, agents::Dict{Int64, Agent},
         expected_price = current_mid_price + ret
 
         is_bid = (ret > 0.0)
-        simulation["last_id"] += 1
+        id = next_order_id!(simulation)
         order_size = round(Int64, max(1, randn()*agent.size_sigma + agent.size))
 
-        order = LimitOrder(expected_price, order_size, is_bid, simulation["last_id"], agent.id, book.symbol;
+        order = LimitOrder(expected_price, order_size, is_bid, id, agent.id, book.symbol;
                            tick_size=book.tick_size)
 
         # cancel inconsistent orders
@@ -115,10 +115,10 @@ function action!(agent::Fundamentalist, book::Book, agents::Dict{Int64, Agent},
         if (book.best_ask - book.best_bid - 2.0 * abs(ret)) < 0.0
             # prepare market order
             is_bid = (ret > 0.0)
-            simulation["last_id"] += 1
+            id = next_order_id!(simulation)
             order_size = round(Int64, max(1, randn()*agent.size_sigma + agent.size))
 
-            order = MarketOrder(order_size, is_bid, simulation["last_id"], agent.id, book.symbol)
+            order = MarketOrder(order_size, is_bid, id, agent.id, book.symbol)
 
             # cancel inconsistent orders
             cancel_inconsistent_orders!(agent, book, is_bid, params, simulation)

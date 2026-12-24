@@ -38,7 +38,7 @@ function measure(ctx, case, prepare::P, operation::F, check::C;
 end
 
 function fixture(n, density=1; packed=false)
-    book = Book("ABC", 0.01)
+    book = Book("ABC", 0.01; id_policy=:increasing)
     agents = Dict{Int,Agent}(i => Trader(i, Dict{Int,LimitOrder}()) for i in 1:2)
     id = 0
     for bid in (false, true), i in 1:n, _ in 1:density
@@ -46,8 +46,7 @@ function fixture(n, density=1; packed=false)
         level = packed && !bid && i <= 4 ? 1 : i
         price = (10000 + (bid ? -level : level)) / 100
         order = LimitOrder(price, 1, bid, id, 1, book.symbol)
-        place_order!(bid ? book.bids : book.asks, order)
-        agents[1].orders[id] = order
+        seed_order!(book, order, agents; update_quotes=false)
     end
     update_best_bid!(book)
     update_best_ask!(book)

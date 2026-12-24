@@ -77,6 +77,53 @@ and budgets for each independent run. The network experiment retains its origina
 configuration, where agents in a setting share the supplied mutable `Budget`.
 The small network example gives each agent a separate budget.
 
+### Order identity and ownership
+
+`Book(symbol, tick_size)` accepts positive `Int` IDs in any arrival order
+and remembers every accepted ID in a per-book set. The experiments and
+examples use `Book(symbol, tick_size; id_policy=:increasing)`. Each new ID
+must exceed the highest accepted ID, so this policy needs only one counter
+for ID history. Both policies allow gaps. A seed, a fully executed order
+and an unfilled market order all consume their IDs permanently. FIFO follows
+arrival order. The policy stays fixed for the life of the book.
+
+Use the same `Dict{Int,Agent}` throughout a run. Keys must match positive
+agent IDs and each agent must own a distinct orders dictionary. Construct
+each new order with its own positive `Int` quantity and the book symbol.
+Supply finite `Float64` limit prices. Keep the original handles and let
+the engine mutate their quantities. The book tracks which mutable quantities
+are live. A raw constructor that reuses a resting order's size reference for
+a different submission is rejected before matching.
+
+```julia
+using LOBABMSimulator
+agents = Dict{Int,Agent}(i => Trader(i, Dict{Int,LimitOrder}()) for i in 1:2)
+book = Book("ABC", 0.01)
+ask = LimitOrder(101.0, 5, false, 41, 1, book.symbol)
+seed_order!(book, ask, agents)
+sim = Dict("current_time" => 1)
+params = Dict("save_events" => false)
+pass_order!(book, MarketOrder(1, true, 7, 2, book.symbol), agents, sim, params)
+modify_order!(ask, 2, book, agents[1], params, sim)
+cancel_order!(ask, book, agents[1], sim, params)
+```
+
+`seed_order!` adds initial liquidity without trading or recording events.
+The low-level `place_order!(side, order)` only inserts into a queue. For
+manual setup put the same orders into their owners' dictionaries and call
+`adopt_book!(book, agents)` once before trading. This checks both sides and
+ownership, registers IDs and refreshes quotes. A first submission on an empty
+book binds the registry automatically. Set `first_id` at least as high as
+every seed ID for `run_simulation`. Strategies increment it before use.
+
+Direct cancellation and reduction require the registered owner and original
+live order. A reduction moves the order to the back of the queue. A partial
+execution keeps its priority. On a consistent book, invalid requests raise
+`ArgumentError` before changing the book or history. This guarantee starts
+at the engine call. Earlier strategy decisions, budget updates and allocated
+IDs stand. If a damaged queue or passive order is detected, stop the run.
+Earlier fills may already have executed. See the [matching checks](benchmark/MATCHING.md).
+
 ## Research experiments
 
 Use `--help` on either experiment script for all options. These short runs use
