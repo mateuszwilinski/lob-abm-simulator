@@ -67,15 +67,15 @@ function action!(agent::MarketMaker, book::Book, agents::Dict{Int64, Agent},
         for k in 0:agent.K
             # ask ladder step
             id = next_order_id!(simulation)
-            order = LimitOrder(ask + k * agent.q, agent.size, false, id, agent.id, book.symbol;
-                               tick_size=book.tick_size)
+            order = LimitOrder(book, ask + k * agent.q, agent.size, false, id, agent.id;
+                               context=(simulation, params))
             matching_msgs = pass_order!(book, order, agents, simulation, params)
             append!(msgs, matching_msgs)
 
             # bid ladder step
             id = next_order_id!(simulation)
-            order = LimitOrder(bid - k * agent.q, agent.size, true, id, agent.id, book.symbol;
-                               tick_size=book.tick_size)
+            order = LimitOrder(book, bid - k * agent.q, agent.size, true, id, agent.id;
+                               context=(simulation, params))
             matching_msgs = pass_order!(book, order, agents, simulation, params)
             append!(msgs, matching_msgs)
         end

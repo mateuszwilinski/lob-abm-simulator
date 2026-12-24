@@ -81,8 +81,8 @@ function action!(agent::Fundamentalist, book::Book, agents::Dict{Int64, Agent},
         id = next_order_id!(simulation)
         order_size = round(Int64, max(1, randn()*agent.size_sigma + agent.size))
 
-        order = LimitOrder(expected_price, order_size, is_bid, id, agent.id, book.symbol;
-                           tick_size=book.tick_size)
+        order = LimitOrder(book, expected_price, order_size, is_bid, id, agent.id;
+                           context=(simulation, params))
 
         # cancel inconsistent orders
         cancel_inconsistent_orders!(agent, book, is_bid, params, simulation, expected_price)

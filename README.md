@@ -90,7 +90,7 @@ arrival order. The policy stays fixed for the life of the book.
 Use the same `Dict{Int,Agent}` throughout a run. Keys must match positive
 agent IDs and each agent must own a distinct orders dictionary. Construct
 each new order with its own positive `Int` quantity and the book symbol.
-Supply finite `Float64` limit prices. Keep the original handles and let
+Supply positive finite `Float64` limit prices. Keep the original handles and let
 the engine mutate their quantities. The book tracks which mutable quantities
 are live. A raw constructor that reuses a resting order's size reference for
 a different submission is rejected before matching.
@@ -99,7 +99,7 @@ a different submission is rejected before matching.
 using LOBABMSimulator
 agents = Dict{Int,Agent}(i => Trader(i, Dict{Int,LimitOrder}()) for i in 1:2)
 book = Book("ABC", 0.01)
-ask = LimitOrder(101.0, 5, false, 41, 1, book.symbol)
+ask = LimitOrder(book, 101.0, 5, false, 41, 1)
 seed_order!(book, ask, agents)
 sim = Dict("current_time" => 1)
 params = Dict("save_events" => false)
@@ -109,6 +109,10 @@ cancel_order!(ask, book, agents[1], sim, params)
 ```
 
 `seed_order!` adds initial liquidity without trading or recording events.
+It updates quotes immediately, including for batches using `update_quotes=false`.
+Seeding closes permanently on entry to a valid simulation or on the first
+accepted submission, cancellation or reduction. This includes an unfilled
+market order. Emptying the book cannot reopen seeding.
 The low-level `place_order!(side, order)` only inserts into a queue. For
 manual setup put the same orders into their owners' dictionaries and call
 `adopt_book!(book, agents)` once before trading. This checks both sides and
@@ -123,6 +127,38 @@ execution keeps its priority. On a consistent book, invalid requests raise
 at the engine call. Earlier strategy decisions, budget updates and allocated
 IDs stand. If a damaged queue or passive order is detected, stop the run.
 Earlier fills may already have executed. See the [matching checks](benchmark/MATCHING.md).
+
+Use a single depth in each snapshot buffer. To change depth, start fresh
+event and snapshot buffers. A requested depth that differs from the first
+snapshot in a nonempty buffer is rejected before the order changes the book.
+
+### Prices and initial liquidity
+
+The book tick is fixed, finite and nonnegative. Use
+`LimitOrder(book, raw_price, size, is_bid, id, owner)` to apply the book's
+symbol and tick. The standalone constructor defaults to tick zero. Submission,
+seeding and adoption require a prebuilt limit's stored price to match the
+book grid exactly. For example, on a cent book the book-aware constructor
+rounds 100.006 to 100.01. Submitting 100.006 unchanged raises an error.
+
+Tick zero preserves the exact positive finite Float64. Positive ticks use
+`round(round(price / tick) * tick, sigdigits=15)` for both sides. Ties in
+the floating-point quotient round to even. Limit prices must remain positive
+and finite. A nonfinite quotient, a zero result or loss of tick resolution
+raises an error. For normal prices below 10¹³ ticks, the 15 significant
+digits leave two digits of margin. At larger indices and extreme scales
+the engine checks both neighboring keys and their round trips to tick
+indices. Midpoints can fall between ticks. A missing side gives a NaN midpoint.
+
+Manual seeds and adopted books must have a positive spread whenever both
+sides exist. The experiment initializer draws each price and owner in the
+original order and assigns bids below the fundamental value and asks at or
+above it. If rounding locks both sides at one price, only orders at that
+price can move. Bids take the nearest grid point strictly below the
+fundamental and asks the nearest strictly above. At a fundamental of 100
+and tick 0.01, a lock at 100 opens to 99.99 / 100.01. Draw order determines
+FIFO even when levels merge. An impossible repair fails before placement.
+Previously locked runs may therefore produce different histories.
 
 ## Research experiments
 

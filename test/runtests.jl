@@ -13,6 +13,7 @@ using .SimpleABM: Experiments
     include("test_matching.jl")
     include("test_rejections.jl")
     include("test_identity.jl")
+    include("test_prices.jl")
     include("test_agents.jl")
     include("test_integration.jl")
     include("test_experiments.jl")

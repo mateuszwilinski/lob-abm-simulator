@@ -45,7 +45,7 @@ struct UnsupportedOrder <: Order end
         for key in ("events", "snapshots")
             push!(refs, get(sim, key, nothing))
         end
-        state = (book.best_bid, book.best_ask, side(book.bids), side(book.asks),
+        state = (book.tick_size, book.seeding, book.best_bid, book.best_ask, side(book.bids), side(book.asks),
                  [(id, active(a)) for (id, a) in agents], active(holder), bindings,
                  book.highest_id, deepcopy(book.accepted_ids),
                  request isa UnsupportedOrder ? nothing : qty(request), deepcopy(sim), copy(params))
@@ -92,8 +92,8 @@ struct UnsupportedOrder <: Order end
         rejected(f, UnsupportedOrder(), "order")
         rejected(f, MarketOrder(Int32(5), true, Int32(52), Int32(2), "ABC"), "Int")
         rejected(f, LimitOrder(101f0, Ref(5), true, 52, 2, "ABC"), "Float64")
-        for p in (NaN, Inf, -Inf)
-            rejected(f, bid(52, 5, 2, p), "finite")
+        for p in (NaN, Inf, -Inf, 0.0, -0.0, -1.0)
+            rejected(f, LimitOrder(p, Ref(5), true, 52, 2, "ABC"), "finite")
         end
         for make in (market, bid), n in (0, -1)
             rejected(f, make(n), "ID")
@@ -103,6 +103,100 @@ struct UnsupportedOrder <: Order end
         end
         rejected(merge(f, (; agents=copy(f.agents))), market(52), "registry")
         @test only(submit(f, market(52)))["exec_size"] == 5
+    end
+
+    @testset "Book prices, $policy, recording=$record" for policy in (:general, :increasing), record in (false,true)
+        # Test both sides, a resting order and crosses with or without a remainder.
+        for buy in (true,false), n in (3, 5, 7)
+            f = fixture(policy; seed=false, record)
+            p, raw = buy ? (100.01, 100.006) : (100.00, 100.004)
+            seed_order!(f.book, LimitOrder(p, 5, !buy, 1, 1, "ABC"), f.agents)
+            rejected(f, LimitOrder(raw, n, buy, 2, 2, "ABC"), "grid")
+            crossing = buy ? 100.011 : 99.999
+            rejected(f, LimitOrder(crossing, n, buy, 2, 2, "ABC"), "grid")
+            corrected = LimitOrder(f.book, raw, n, buy, 2, 2)
+            @test corrected.price == p
+            fill = only(submit(f, corrected))
+            @test (fill["exec_price"], fill["exec_size"]) == (p, min(n,5))
+            @test get_size(corrected) == max(0, n-5)
+        end
+
+        for p in (100.004, 0.004, -0.0, Inf, NaN, 1e17)
+            f = fixture(policy; seed=false, record)
+            bad = LimitOrder(p, Ref(2), true, 1, 1, "ABC")
+            rejected(f, bad, "price")
+            rejected(f, bad, "price", :seed)
+            @test isnothing(f.book.registry) && f.book.seeding
+            place_order!(f.book.bids, bad)
+            f.agents[1].orders[1] = bad
+            rejected(f, bad, "price", :adopt)
+            empty!(f.book.bids)
+            empty!(f.agents[1].orders)
+            @test isempty(submit(f, bid(1)))
+        end
+        for buy in (true,false), gap in (0.0, -1.0)
+            f = fixture(policy; seed=false, record)
+            first = LimitOrder(100.0, 1, buy, 1, 1, "ABC")
+            second = LimitOrder(100.0 + (buy ? gap : -gap), 1, !buy, 2, 2, "ABC")
+            seed_order!(f.book, first, f.agents; update_quotes=false)
+            @test (buy ? f.book.best_bid : f.book.best_ask) == 100.0
+            rejected(f, second, "locked or crossed", :seed)
+            seed_order!(f.book, LimitOrder(buy ? 101.0 : 99.0, 1, !buy, 2, 2, "ABC"), f.agents)
+            @test f.book.best_bid < f.book.best_ask
+
+            f = fixture(policy; seed=false, record)
+            for o in (deepcopy(first), second)
+                place_order!(o.is_bid ? f.book.bids : f.book.asks, o)
+                f.agents[o.agent].orders[o.id] = o
+            end
+            f.book.best_bid, f.book.best_ask = 90.0, 110.0
+            rejected(f, second, "locked or crossed", :adopt)
+            empty!(buy ? f.book.asks : f.book.bids)
+            fixed = LimitOrder(buy ? 101.0 : 99.0, 1, !buy, 2, 2, "ABC")
+            place_order!(buy ? f.book.asks : f.book.bids, fixed)
+            f.agents[2].orders[2] = fixed
+            f.book.best_bid, f.book.best_ask = 110.0, 90.0
+            adopt_book!(f.book, f.agents)
+            @test (f.book.best_bid, f.book.best_ask) == (buy ? (100.0,101.0) : (99.0,100.0))
+        end
+    end
+
+    @testset "Seeding closes permanently, $policy, recording=$record" for policy in (:general, :increasing), record in (false,true)
+        for op in (:market, :limit, :cancel, :modify, :simulation)
+            f = fixture(policy; seed=op in (:cancel,:modify), record)
+            (; book, agents, params, sim, ask) = f
+            @test book.seeding
+            if op == :market
+                @test isempty(submit(f, market(42)))
+            elseif op == :limit
+                @test isempty(submit(f, bid(42)))
+            elseif op == :cancel
+                rejected(f, deepcopy(ask), "live", :cancel)
+                cancel_order!(ask, book, agents[1], sim, params)
+            elseif op == :modify
+                rejected(f, ask, "size", :modify; n=0)
+                modify_order!(ask, 3, book, agents[1], params, sim)
+            else
+                # The horizon ends before any action. Entry itself closes seeding.
+                Random.seed!(19)
+                for id in keys(agents)
+                    agents[id] = NoiseTrader(id, 1e6, 1e6, 1e6, 1.0, 1, 0.0)
+                end
+                merge!(params, Dict("initial_time"=>1, "end_time"=>1, "first_id"=>-1))
+                @test_throws "first_id" run_simulation(agents, book, PriorityQueue(), params)
+                @test book.seeding && isnothing(book.registry)
+                params["first_id"] = 0
+                run_simulation(agents, book, PriorityQueue(), params)
+                @test book.highest_id == 0
+            end
+            @test !book.seeding
+            rejected(f, bid(50, 1, 2, 98.0), "seeding", :seed)
+            if op == :modify
+                @test only(submit(f, market(51, 3, 1)))["order_id"] == 41
+                @test isempty(book.asks)
+                rejected(f, bid(52), "seeding", :seed)
+            end
+        end
     end
 
     @testset "Lifetime of accepted IDs, $policy" for policy in (:general, :increasing)
