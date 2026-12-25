@@ -55,7 +55,8 @@ end
             save(bad)
             @test_throws ArgumentError Experiments.resolve(:net, args)
         end
-        for (field, value) in (("bad", 1), ("save_events", 1), ("end_time", 0), ("seed", 3.0))
+        for (field, value) in (("bad", 1), ("save_events", 1), ("end_time", 0),
+                               ("seed", 3.0), ("seed", true), ("seed", Int128(typemax(Int)) + 1))
             save(merge(cfg, Dict(field => value)))
             @test_throws ArgumentError Experiments.resolve(:net, args)
         end
@@ -121,6 +122,10 @@ end
             @test length(readlines(joinpath(dir, "mid_$(kind)_17_2.csv"))) == 4000
             meta = TOML.parsefile(joinpath(dir, "metadata.toml"))
             @test meta["status"] == "complete" && meta["overrides"]["seed"] == 17
+            @test meta["model_rng"] == Dict(
+                "version" => "model-rng-v1", "generator" => "Random.Xoshiro",
+                "seed" => 17, "role_map" => 1,
+                "derivation" => "UInt64[0x4c4f4241424d524e, 1, seed, reinterpret(UInt64, id), role]")
             @test !haskey(TOML.parsefile(saved), "scheduler")
             policy = meta["scheduler"]
             @test policy["tie_break"] == "random" && policy["explicit"] === false

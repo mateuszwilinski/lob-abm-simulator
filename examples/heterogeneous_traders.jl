@@ -1,10 +1,8 @@
 # From the repository root, run julia --project=. examples/heterogeneous_traders.jl
 using LOBABMSimulator
-using Random
 
 """Run five trading strategies and record three levels of the book per event."""
 function main()
-    Random.seed!(42)
     agents = Dict{Int, Agent}(
         1 => NoiseTrader(1, 2.0, 8.0, 20.0, 0.2, 2, 0.5),
         2 => MarketMaker(2, 5.0, 3, 0.25, 5),
@@ -17,6 +15,7 @@ function main()
     book = Book("ABC", 0.01; id_policy=:increasing)
     end_time = 100
     params = Dict{String, Any}(
+        "seed" => 42,
         "initial_time" => 1,
         "end_time" => end_time,
         "first_id" => 0,
