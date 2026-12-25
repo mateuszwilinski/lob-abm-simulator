@@ -24,7 +24,7 @@ end
         messages = backend()
         LOBABMSimulator.add_new_msgs!(messages, Dict[
             Dict("action"=>"UPDATE_ORDER", "activation_time"=>t,
-                 "activation_priority"=>1, "recipient"=>1) for t in (4, 9)])
+                 "activation_priority"=>0, "recipient"=>1) for t in (4, 9)])
         Random.seed!(17)
         return (; agents=Dict{Int,Agent}(1=>agent), book=Book("ABC", 0.01; id_policy=:increasing), messages, params)
     end
@@ -45,4 +45,14 @@ end
     @test isempty(result["events"]) && result["current_time"] == 8
     @test isequal(expected, result)
     @test isequal(final_state(plain), final_state(observed))
+end
+
+@testset "Selection counts exclude settlements" begin
+    s = Experiments.setup(short_classification())
+    s.params["end_time"] = 1
+    counts = SchedulerCounts()
+    diagnose(s, counts)
+    @test counts.max_eligible == counts.decisions == 60
+    @test counts.tied_decisions == 59
+    @test counts.processed == counts.decisions + get(counts.actions, "UPDATE_ORDER", 0)
 end

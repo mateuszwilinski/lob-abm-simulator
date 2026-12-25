@@ -42,15 +42,28 @@ end
 function saved_metadata(source)
     path = joinpath(dirname(source), "metadata.toml")
     isfile(path) || throw(ArgumentError("Missing run metadata at $path"))
-    meta = TOML.parsefile(path)
+    meta = read_settings(path)
     get(meta, "status", "") == "complete" ||
         throw(ArgumentError("Cannot use an incomplete run at $(dirname(source))"))
     check_digest(source, recorded_digest(meta, "config.toml"), checksum(source))
     return meta
 end
 
+scheduler_metadata(cfg) = LOBABMSimulator.scheduler_metadata(get(cfg, "scheduler", Dict()), cfg["seed"])
+
+# Require exact scalar types. Ordinary dictionary equality equates false, 0 and 0.0.
+same_setting(saved, expected) = typeof(saved) === typeof(expected) && saved == expected
+same_setting(saved, expected::AbstractDict) = saved isa AbstractDict && keys(saved) == keys(expected) &&
+    all(same_setting(saved[k], v) for (k, v) in expected)
+
 """Verify archived inputs and any retained outputs before creating the destination."""
 function replay_inputs(src, dir, cfg, meta)
+    if get(meta, "seed", nothing) !== cfg["seed"] ||
+       !same_setting(get(meta, "scheduler", nothing), scheduler_metadata(cfg))
+        revision = get(meta, "revision", "unknown")
+        throw(ArgumentError("Missing or incompatible scheduler metadata. Replay with the recorded revision $revision."))
+    end
+
     # A nested destination would modify the source, even through a symlink.
     parent = dirname(dir)
     while !isdir(parent)
@@ -94,6 +107,7 @@ function run_metadata(spec)
         "manifest_sha256" => isfile(manifest) ? checksum(manifest) : "unknown",
         "julia" => string(VERSION), "platform" => Sys.MACHINE, "cpu" => Sys.CPU_NAME,
         "threads" => Threads.nthreads(), "seed" => cfg["seed"], "time_unit" => cfg["time_unit"],
+        "scheduler" => scheduler_metadata(cfg),
         "switch_indices" => [k * (cfg["end_time"] ÷ 4) for k in eachindex(cfg["quarter_prices"])],
         "graph" => Dict{String,Any}("source" => get(cfg, "net", "none"),
             "seed" => get(cfg, "graph_seed", cfg["family"] == "net" ? "unknown" : "none")),

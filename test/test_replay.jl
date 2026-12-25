@@ -34,6 +34,26 @@
                 save(merge(meta, Dict("status" => status)))
                 @test_throws ArgumentError driver(args)
             end
+            historical = copy(meta)
+            delete!(historical, "scheduler")
+            save(historical)
+            @test_throws "recorded revision" driver(args)
+            # A historical configuration is still a valid starting point for a new run.
+            @test Experiments.resolve(Symbol(kind), ["--config", cfgfile]).config["seed"] == 17
+            for (field, value) in (("version", "obsolete"), ("generator", "other"),
+                                   ("derivation", "other"), ("tie_break", "fifo"),
+                                   ("tie_seed", meta["scheduler"]["tie_seed"] ⊻ 1),
+                                   ("explicit", 0), ("unexpected", true))
+                bad = deepcopy(meta)
+                bad["scheduler"][field] = value
+                save(bad)
+                @test_throws "scheduler metadata" driver(args)
+            end
+            bad = deepcopy(meta)
+            bad["scheduler"]["agent_priority"]["Chartist"] = 0.0
+            save(bad)
+            @test_throws "scheduler metadata" driver(args)
+            @test !ispath(dest)
             for name in ["config.toml"; collect(keys(files))]
                 bad = deepcopy(meta)
                 delete!(bad["files"][name], "sha256")
@@ -112,5 +132,68 @@
         cfg = Experiments.resolve(:simple, ["--config", standalone, "--seed", "42"]).config
         @test cfg["seed"] == 42
         @test_throws ArgumentError Experiments.resolve(:simple, ["--replay", tmp, "--run-dir", tmp * "-copy"])
+    end
+end
+
+@testset "Explicit scheduler settings through both drivers" begin
+    mktempdir() do tmp
+        graph = joinpath(tmp, "input.csv")
+        write(graph, "1,2,0.25\n")
+        for (kind, driver, mode, extra) in (
+            (:simple, SimpleABM.main, "random", String[]),
+            (:net, NetABM.main, "fifo", ["--agents", "2", "--net", graph, "--setting", "active"]))
+            cfg = Experiments.resolve(kind, ["-e", "4000", "-s", extra...]).config
+            cfg["scheduler"] = Dict("tie_break" => mode, "tie_seed" => 0,
+                                    "agent_priority" => Dict("MarketMaker" => -1, "MarketTaker" => 1))
+            preset = joinpath(tmp, "$kind.toml")
+            Experiments.save_toml(preset, cfg)
+            src, dst = joinpath(tmp, "$kind"), joinpath(tmp, "$kind-replay")
+            driver(["--config", preset, "--seed", "0", "--run-dir", src])
+            saved = joinpath(src, "config.toml")
+            @test TOML.parsefile(saved)["scheduler"] == cfg["scheduler"]
+            meta = TOML.parsefile(joinpath(src, "metadata.toml"))
+            policy = meta["scheduler"]
+            @test policy["explicit"] === true && policy["tie_seed"] === 0 && meta["seed"] === 0
+            @test policy["tie_break"] == mode
+            @test policy["agent_priority"]["MarketMaker"] == -1
+            @test policy["agent_priority"]["MarketTaker"] == 1
+            @test policy["agent_priority"]["NetTrader"] == 0
+            changed = Experiments.resolve(kind, ["--config", saved, "--seed", "17"]).config
+            @test changed["seed"] == 17 && Experiments.scheduler_metadata(changed) == policy
+            state = Experiments.setup(changed)
+            @test state.params["scheduler"] == changed["scheduler"]
+            state.params["scheduler"]["agent_priority"]["MarketMaker"] = 9
+            @test changed["scheduler"]["agent_priority"]["MarketMaker"] == -1
+            delete!(changed["scheduler"], "tie_seed")
+            derived = Experiments.scheduler_metadata(changed)
+            @test derived["explicit"] === false
+            @test derived["tie_seed"] == LOBABMSimulator.scheduler_settings(Dict(), 17).tie_seed
+            @test derived["agent_priority"] == policy["agent_priority"]
+            @test !haskey(changed["scheduler"], "tie_seed")
+
+            args = ["--replay", src, "--run-dir", dst]
+            if kind === :simple
+                # The opening maker tie is resolved in a new Julia process.
+                project = normpath(@__DIR__, "..")
+                script = joinpath(project, "experiments", "run_simple_abm.jl")
+                run(`$(Base.julia_cmd()) --startup-file=no --project=$project $script $args`)
+            else
+                driver(args)
+            end
+            @test output_bytes(src) == output_bytes(dst)
+            @test TOML.parsefile(joinpath(dst, "metadata.toml"))["scheduler"] == policy
+
+            # Long decimal TOML literals can be returned as Int128 on Julia 1.12.
+            cfg["seed"] = cfg["scheduler"]["tie_seed"] = typemax(Int)
+            cfg["scheduler"]["agent_priority"]["MarketMaker"] = typemin(Int)
+            Experiments.save_toml(preset, cfg)
+            high = joinpath(tmp, "$kind-high")
+            driver(["--config", preset, "--run-dir", high])
+            driver(["--replay", high, "--run-dir", high * "-copy"])
+            @test output_bytes(high) == output_bytes(high * "-copy")
+            cfg["scheduler"]["tie_seed"] = Int128(typemax(Int)) + 1
+            Experiments.save_toml(preset, cfg)
+            @test_throws ArgumentError Experiments.resolve(kind, ["--config", preset])
+        end
     end
 end

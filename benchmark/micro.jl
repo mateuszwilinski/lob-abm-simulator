@@ -84,7 +84,9 @@ function queue(ctx, state)
     LOB.add_new_msgs!(reference, msgs)
     expected = [dequeue!(reference) for _ in eachindex(msgs)]
     queue_batches(ctx, "legacy", PriorityQueue, msgs, expected)
-    queue_batches(ctx, "calendar", EventCalendar, msgs, expected)
+    # Raw calendar pops are stable at ties. They do not sample a trading winner.
+    raw = sort(msgs; by=m -> (m["activation_time"], m["activation_priority"]), alg=Base.Sort.MergeSort)
+    queue_batches(ctx, "calendar", EventCalendar, msgs, raw)
 end
 
 function queue_batches(ctx, name, ::Type{Q}, msgs, expected) where Q
@@ -126,11 +128,13 @@ function network(ctx, tmp)
         msg = LOB.initiate!(agent, state.book, state.params)[2]
         msg["is_bid"] = true
         reset = _ -> (seed!(17); (agent, msg))
-        send = x -> sum(length(LOB.msgs_to_neigbors(x[1], x[2])) for _ in 1:128)
-        replies = send(reset(0))
-        @assert replies > 0
-        measure(ctx, "propagate_$(case)_degree$degree", reset, send,
-                (_, y) -> y == replies; batch=128, work=replies)
+        for (name, calendar) in (("legacy", false), ("calendar", true))
+            send = x -> sum(length(LOB.msgs_to_neigbors(x[1], x[2], calendar)) for _ in 1:128)
+            replies = send(reset(0))
+            @assert replies > 0
+            measure(ctx, "propagate_$(name)_$(case)_degree$degree", reset, send,
+                    (_, y) -> y == replies; batch=128, work=replies)
+        end
     end
 end
 

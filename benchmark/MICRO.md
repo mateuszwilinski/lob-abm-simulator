@@ -34,7 +34,7 @@ closing each file. No extra packages are required.
 | cancel_best | Remove the sole order at the best of 64 asks using `cancel_order!`. | Cancellations |
 | best_ask | Reset the cached best ask and call `update_best_ask!`. | Ask prices scanned |
 | enqueue_legacy, dequeue_legacy, enqueue_calendar, dequeue_calendar | 3,000 activation dictionaries from 1,000 B traders, seed 17. Insert the last 192 into a fresh 2,808-message queue or remove the first 192 from a fresh full queue. | Messages |
-| propagate | 128 calls to `msgs_to_neigbors` using a self-initiated limit order and the highest-degree node from each graph. The name records its degree. Seed 17 resets once per batch. Only message creation and counting are measured. | Replies generated |
+| propagate_legacy, propagate_calendar | 128 calls to `msgs_to_neigbors` using a self-initiated limit order and the highest-degree node from each graph. The name records its degree. Seed 17 resets once per batch. Only message creation and counting are measured. | Replies generated |
 | snapshot | `take_snapshot` on both sides. Check prices and aggregated volumes. | Price levels returned |
 | collect, sort | Collect both sides' dictionary keys or sort previously collected keys, including the copies made by `sort`. | Keys |
 | volume | Aggregate order sizes for the first d prices on both sides with the sorted prices supplied. | Orders summed |
@@ -44,8 +44,15 @@ closing each file. No extra packages are required.
 
 The queue cases use the same inputs for `PriorityQueue` (legacy) and
 `EventCalendar` (calendar). After timing, each fixture drains the remaining
-queue and compares every message by identity and removal order with a fresh
-legacy reference. The reference itself is drained directly to preserve ties.
+queue and checks identity and order. The legacy reference is drained directly
+to preserve heap ties. The calendar reference uses a stable sort by time and
+numeric priority, retaining insertion order within ties. These are raw queue
+operations. Trading winner selection runs separately in the full simulation.
+
+The propagation cases label the priority generation path. `legacy` samples
+each follower priority as before, while `calendar` uses priority 2 with no
+such draw. Even with identical starting seeds, later random draws and reply
+counts may therefore differ. Compare the recorded `work` for each batch.
 
 In snapshot names, n counts prices per side, d is the requested depth per
 side and density counts one-unit orders per price. The snapshot component

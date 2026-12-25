@@ -47,6 +47,8 @@ function category(stack, phase)
         f.func == :self_msg && return "self_message"
         if file == "priorityqueue.jl"
             return any(s -> s.func == :hash, stack) ? "queue_hash" : "queue_legacy"
+        elseif file == "scheduler.jl"
+            return f.func in (:_take!, :_winner, :_rank) ? "queue_selection" : "queue_setup"
         elseif f.func in (:add_new_msgs!, :_head, :_remove_head!, :_schedule!)
             return "queue_wrapper"
         elseif file in ("event_calendar.jl", "binary_heap.jl", "arrays_as_heaps.jl") ||
@@ -155,10 +157,17 @@ function inference(io, state, result)
     inspect(L._head, messages)
     inspect(L._remove_head!, messages)
     inspect(L.add_new_msgs!, messages, Dict[msg])
+    inspect(L._scheduler, messages, agents, params)
     if messages isa EventCalendar
+        # Construct only the policy on a fresh calendar. Preserve the observed
+        # queue, its pending entries and the post-run tie RNG state.
+        policy = L._scheduler(EventCalendar(), agents, params)
+        inspect(L._take!, messages, policy, nothing)
+        inspect(L._winner, messages, policy)
         inspect(push!, messages, msg)
         inspect(pop!, messages)
     else
+        inspect(L._take!, messages, nothing, nothing)
         inspect(L.dequeue!, messages)
         inspect(L.enqueue!, messages, msg, last(peek(messages)))
     end
@@ -166,8 +175,13 @@ function inference(io, state, result)
     inspect(getindex, msg, "activation_priority")
     inspect(getindex, agents, agent.id)
     inspect(getindex, params, "levels")
-    inspect(L.action!, agent, book, agents, params, result, msg)
-    agent isa NetTrader && inspect(L.msgs_to_neigbors, agent, msg)
+    if agent isa NetTrader && messages isa EventCalendar
+        inspect(L.action!, agent, book, agents, params, result, msg, true)
+        inspect(L.msgs_to_neigbors, agent, msg, true)
+    else
+        inspect(L.action!, agent, book, agents, params, result, msg)
+        agent isa NetTrader && inspect(L.msgs_to_neigbors, agent, msg)
+    end
     for k in ("events", "snapshots")
         haskey(result, k) || continue
         inspect(getindex, result[k], 1)

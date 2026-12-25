@@ -91,10 +91,68 @@ horizon restrictions.
 
 The experiments use an `EventCalendar`. Each push schedules one activation.
 The calendar reads `activation_time` and `activation_priority` once on insertion.
-Both must be native `Int` values. Smaller times run first, then smaller priorities.
-After a handler returns, its priority-zero updates can run before a waiting
-decision at the same time. Exact ties depend on heap operations, including
-insertions of future work. They have no guaranteed FIFO order.
+Both must be native `Int` values. At the earliest due time the scheduler
+selects **one occurrence** and runs its entire handler. A maker renews its
+whole ladder in one turn. Scheduled chunks and expiries each take their
+own turn. The next selection includes every new reply and sees the live book.
+
+1. Priority zero is reserved for immediate updates. Settle executions in
+   emission order, including across requests in a handler. Ranks never delay
+   these credits.
+2. Among decisions, the lowest recipient type rank goes first. All types
+   default to zero. A negative rank acts earlier, a positive rank later.
+3. Within that rank, lower numeric priority wins. Ordinary actions including
+   expiry use 1, network followers use 2. Custom priorities retain their value.
+4. Choose uniformly among remaining tied occurrences, or choose the earliest
+   scheduled one in FIFO mode. Two messages for one trader give it two
+   chances. Neither agent ID nor the layout of future work breaks ties.
+
+An expiry can therefore find an already filled order and do nothing.
+Price and arrival priority within the order book are unchanged.
+
+#### Configuring simultaneous decisions
+
+Both experiment drivers accept an optional scheduler table via `--config`.
+Place it after top-level scalar fields and outside the `[[groups]]` entries.
+This example gives makers the first turn and takers the last.
+
+```toml
+[scheduler]
+tie_break = "random"
+tie_seed = 42
+
+[scheduler.agent_priority]
+MarketMaker = -1
+MarketTaker = 1
+```
+
+Only the six built-in [agent types](#agents) are configurable. Ranks are
+native integers and apply to every parameter group of that type. Direct
+custom agent types have rank zero. For a direct calendar call set the same
+options in the parameters passed to `run_simulation`, for example
+
+```julia
+params["scheduler"] = Dict("tie_break" => "fifo",
+                           "agent_priority" => Dict("MarketMaker" => -1, "MarketTaker" => 1))
+```
+
+The default `"random"` mode uses a fresh `Random.Xoshiro`. For each genuine
+tie, draw one index from `1:k` in relative scheduling order among the k
+eligible occurrences. Remove that occurrence while preserving order. FIFO
+(`"fifo"`), settlement, singleton selections, peeks and cutoff use no draws.
+The seed domain is `0:typemax(Int)`. In `activation-v1`, an omitted tie seed
+is the effective simulation seed XOR `0x5343484544554c45` (ASCII "SCHEDULE").
+For direct calls without `params["seed"]` the base seed is zero. An explicit
+tie seed overrides derivation, including when `--seed` changes. This stream
+is separate from strategy randomness. Direct callers still seed their own
+strategy stream.
+
+Trajectories can differ from 1.3b. In addition to decision and credit order,
+the calendar path now uses a common follower priority and omits the former
+random priority draw. Later strategy draws can therefore change even before
+the first tie. Different decisions may also consume different draws.
+
+#### Preloading and inspecting work
 
 Use an independent dictionary for each pending occurrence, even for identical
 payloads. Leave it unchanged until removal. The calendar retains the original
@@ -114,11 +172,19 @@ if !isempty(messages)
 end
 ```
 
-`length(messages)` counts pending occurrences. `pop!(messages)` removes one
-and returns its dictionary. Existing callers can supply an ascending
+`length(messages)` counts all pending occurrences. Raw `first` and `pop!`
+use time, numeric priority and insertion order. Without intervening changes,
+`pop!` removes and returns the dictionary just inspected. A raw peek does
+not predict the next winner under ranks or random selection.
+
+Existing callers can supply an ascending
 `DataStructures.PriorityQueue` in the same argument position. The simulator
-uses the supplied queue in place. Its keys must be distinct by dictionary
-value and each priority pair must match the corresponding message.
+uses the supplied queue in place. Keys must be distinct by dictionary value.
+The stored priority pair must match both scheduling fields exactly, with
+native `Int` values throughout. Ordinary `PriorityQueue()` works with native
+messages. Typed queues that convert timestamps or priorities to `Float64`,
+`UInt64` or `Int32` are unsupported. This legacy path retains heap-dependent
+ties and sampled follower priorities. Omit the scheduler table for this path.
 
 ```julia
 using DataStructures: PriorityQueue, enqueue!
@@ -348,6 +414,13 @@ original simulation CSVs can be removed to save space if their SHA-256
 digests remain in the metadata. Keep all other files together. The new
 run records its source and outcome, and completes only when each expected
 CSV matches the recorded digest. A mismatch reports the file and both hashes.
+
+The saved configuration preserves an omitted tie seed. Metadata records the
+scheduler version, generator, derivation, mode, effective seed, whether it
+was explicit and all six ranks. Strict replay checks these before creating
+the destination. For a historical run without compatible scheduler metadata,
+use its recorded revision. Older presets remain usable with `--config` under
+the current scheduling rules.
 
 **Starting a variation** with `--config results/ring-17/config.toml` allows
 overrides such as `--seed 18`. This checks the saved configuration and

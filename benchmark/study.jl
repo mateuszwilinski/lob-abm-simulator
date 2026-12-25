@@ -114,6 +114,9 @@ function diagnostic(dir, case, cfg, hashes, expected_final)
     chartists = cfg["save_events"] ? count(e -> e.type in (0,1) && e.order_id > cfg["init_volume"] &&
         state.agents[e.agent_id] isa Chartist, result["events"]) : "unavailable"
     getcount(key) = get(c.actions, key, 0)
+    @assert c.decisions + getcount("UPDATE_ORDER") == c.processed
+    @assert 0 <= c.tied_decisions <= c.decisions
+    @assert iszero(c.tied_decisions) == (c.max_eligible < 2)
     append_row(joinpath(dir, "activity.csv"), (; case, horizon=cfg["end_time"],
         agents=length(state.agents), edges=state.edges, processed=c.processed,
         enqueued=c.enqueued, dequeued=c.dequeued, max_queue=c.max_queue,
@@ -122,7 +125,8 @@ function diagnostic(dir, case, cfg, hashes, expected_final)
         cancel=getcount("CANCEL_ORDER"), update=getcount("UPDATE_ORDER"),
         ladder=getcount("LADDER_ORDERS"), big=getcount("BIG_ORDER"),
         events=n["events"], submissions=n["submissions"], cancellations=n["cancellations"],
-        executions=n["executions"], snapshots=n["snapshots"], chartists, final_state_match=true))
+        executions=n["executions"], snapshots=n["snapshots"], chartists, final_state_match=true,
+        decisions=c.decisions, tied_decisions=c.tied_decisions, max_eligible=c.max_eligible))
 end
 
 function main(args)
