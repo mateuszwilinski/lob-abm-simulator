@@ -30,4 +30,7 @@ using .SimpleABM: Experiments
     include("test_order_streams.jl")
     include("test_matching_strategies.jl")
     include("test_self_trading.jl")
+    include("accounting/reference.jl")
+    include("accounting/fixtures.jl")
+    include("accounting/production.jl")
 end
