@@ -11,8 +11,7 @@ function expected_decisions(mode, rng, scheduled)
 end
 
 function trading_fixture(agents, mode, stop, ranks)
-    Random.seed!(17)
-    params = Dict{String,Any}("initial_time"=>1, "end_time"=>stop, "first_id"=>0,
+    params = Dict{String,Any}("seed"=>17, "initial_time"=>1, "end_time"=>stop, "first_id"=>0,
         "fundamental_dynamics"=>fill(100.0, stop), "save_events"=>true, "snapshots"=>false,
         "scheduler"=>Dict("tie_break"=>mode, "tie_seed"=>17, "agent_priority"=>ranks))
     return (; agents, book=Book("ABC", 0.01; id_policy=:increasing), messages=EventCalendar(), params)
@@ -188,7 +187,8 @@ end
         return only(msg for (msg, _) in drain_pending!(q) if get(msg, "info", nothing) == 1)
     end
     legacy, calendar = contact(PriorityQueue), contact(EventCalendar)
-    @test legacy["activation_priority"] == rand(copy(Random.default_rng()), 2:2_000_000_000_000)
+    priority = Xoshiro(UInt64[0x4c4f4241424d524e, 1, 17, 1, 11])
+    @test legacy["activation_priority"] == rand(priority, 2:2_000_000_000_000)
     @test merge(legacy, Dict("activation_priority"=>2)) == calendar
 end
 

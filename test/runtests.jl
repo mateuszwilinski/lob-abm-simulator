@@ -21,6 +21,8 @@ using .SimpleABM: Experiments
     include("test_classification.jl")
     include("test_reproducibility.jl")
     include("test_diagnostics.jl")
+    include("test_model_rng.jl")
+    include("test_attempt_marks.jl")
     include("test_scheduler.jl")
     include("scheduler_reference.jl")
     include("test_calendar.jl")

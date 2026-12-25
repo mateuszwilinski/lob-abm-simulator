@@ -85,10 +85,9 @@ end
     @test isnothing(counts.cutoff_time)
 
     # A real maker initiates at the start, even when it is also the last tick.
-    Random.seed!(17)
     maker = MarketMaker(1, 1e9, 0, 1.0, 1)
     book, queue = Book("ABC", 0.01), backend()
-    params = Dict{String,Any}("initial_time"=>1, "end_time"=>1, "first_id"=>0,
+    params = Dict{String,Any}("seed"=>17, "initial_time"=>1, "end_time"=>1, "first_id"=>0,
                               "save_events"=>false, "fundamental_dynamics"=>[100.0])
     result = run_simulation(Dict{Int,Agent}(1=>maker), book, queue, params)
     @test result["current_time"] == 1 && result["mid_price"] == [100.0]
@@ -157,7 +156,6 @@ end
 
 @testset "Terminal fills, passive credits and longer-run prefix" begin
     function trade(backend, horizon, depth)
-        Random.seed!(17)
         book = Book("ABC", 0.01; id_policy=:increasing)
         agents = Dict{Int,Agent}(i => NetTrader(i, 1e9, 1e9, 1e9, 1e9, 0.0, 1, 0.0,
                                                Budget(10, 1000.0)) for i in 1:2)
@@ -166,16 +164,17 @@ end
                   LimitOrder(book, 99.0, 1, true, 3, 3))
             seed_order!(book, o, agents)
         end
-        params = Dict{String,Any}("initial_time"=>1, "end_time"=>horizon, "first_id"=>3,
+        params = Dict{String,Any}("seed"=>17, "initial_time"=>1, "end_time"=>horizon, "first_id"=>3,
                                   "save_events"=>depth >= 0, "snapshots"=>depth > 0, "levels"=>depth)
         messages = backend()
         LOBABMSimulator.add_new_msgs!(messages, Dict[
             Dict("action"=>action, "recipient"=>3, "activation_time"=>4, "activation_priority"=>p)
             for (p, action) in enumerate(("SWEEP", "BID"))])
         trace, boundary = Dict[], Ref{Any}()
+        model = Ref{Any}()
         function capture(counter, queue)
             return (deepcopy(final_state((; book, agents))), counter, book.highest_id,
-                    drain_pending!(queue), rand(copy(Random.default_rng()), UInt64, 4))
+                    drain_pending!(queue), stream_tail(model[], queue), ambient_tail())
         end
         function observe(stage, msg, added, depth)
             stage == :processed || return
@@ -185,7 +184,7 @@ end
                 boundary[] = capture(params["allocated"], deepcopy(messages))
             end
         end
-        result = LOBABMSimulator._run_simulation(agents, book, messages, params, observe)
+        result = LOBABMSimulator._run_simulation(agents, book, messages, params, observe; capture=x -> model[]=x)
         @test result["current_time"] == horizon
         @test params["seen"] == (100.5, 1000.0 + 2 * 101.0, 1000.0 + 3 * 102.0)
         if horizon == 4
