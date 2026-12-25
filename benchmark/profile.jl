@@ -43,6 +43,7 @@ function category(stack, phase)
             return "snapshot_build"
         end
         f.func == :save_snapshot! && return "snapshot_store"
+        file == "model_rng.jl" && return "model_streams"
         f.func == :msgs_to_neigbors && return "propagation"
         f.func == :self_msg && return "self_message"
         if file == "priorityqueue.jl"
@@ -175,12 +176,16 @@ function inference(io, state, result)
     inspect(getindex, msg, "activation_priority")
     inspect(getindex, agents, agent.id)
     inspect(getindex, params, "levels")
-    if agent isa NetTrader && messages isa EventCalendar
-        inspect(L.action!, agent, book, agents, params, result, msg, true)
-        inspect(L.msgs_to_neigbors, agent, msg, true)
+    streams = L.agent_streams(params["seed"], agent)
+    inspect(L.agent_streams, params["seed"], agent)
+    inspect(L.initiate!, agent, book, params, streams)
+    if agent isa NetTrader
+        calendar = messages isa EventCalendar
+        inspect(L.action!, agent, book, agents, params, result, msg, calendar, streams, nothing)
+        inspect(L.msgs_to_neigbors, agent, msg, calendar, streams)
+        inspect(L.self_msg, msg, agent.limit_rate, streams.limit_clock)
     else
-        inspect(L.action!, agent, book, agents, params, result, msg)
-        agent isa NetTrader && inspect(L.msgs_to_neigbors, agent, msg)
+        inspect(L.action!, agent, book, agents, params, result, msg, streams, nothing)
     end
     for k in ("events", "snapshots")
         haskey(result, k) || continue

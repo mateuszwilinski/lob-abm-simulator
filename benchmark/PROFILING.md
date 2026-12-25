@@ -65,6 +65,7 @@ unprofiled reference checked internally against each repetition.
   The queue checks cover head inspection, removal and batch insertion, plus
   individual operations for the backend in the current experiment setup.
   Calendar inference also covers policy construction, `_take!` and
-  `_winner`, and the calendar-specific NetTrader calls. Building the
+  `_winner`, and the calendar-specific NetTrader calls with a concrete
+  model stream bundle. Building the
   inspection policy uses a fresh queue and leaves the simulation RNGs alone.
   An inferred abstract type alone does not quantify dispatch overhead.

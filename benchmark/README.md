@@ -110,9 +110,12 @@ repetitions for each, reusing B, E and E10 at the shared points.
 | Em, E1, E5 | E with only prices, or with events and depth 1 or 5 |
 
 The workloads use the calendar's default random tie rule, neutral type ranks
-and a tie seed derived from 17. Scheduler policy and the propagation priority
-rule can both change trajectories. Compare work counts and recording loads
-alongside times when using results from another scheduler version.
+and a tie seed derived from 17. See the [stream roles and pairing
+contract](../README.md#paired-experiments-and-model-rng-v1). Setup includes
+two initial liquidity streams. Simulation includes per-trader stream
+construction. Compare work counts and recording loads alongside times
+across revisions. To inspect continuations, copy the actual role generators
+and calendar RNG. Julia's default RNG cannot stand in for these streams.
 
 The study saves the resolved config and ordered graph. When `LOB_REFERENCE`
 points to the archived input root, it checks the original graph bytes for

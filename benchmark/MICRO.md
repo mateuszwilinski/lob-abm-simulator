@@ -14,7 +14,7 @@ is run here. The probes use only the traders and their ordered neighbors.
 
 Each case warms up once. A repetition times one operation or batch with
 Julia's `@timed`, including the return value. Fixture construction, mutable
-state reset, RNG seeding, result checks and cleanup happen outside the timer.
+state reset, stream construction, result checks and cleanup happen outside the timer.
 The matching fixtures bind owners and seed an increasing-ID book before timing.
 Read-only inputs can be reused. Temporary CSV writes include opening and
 closing each file. No extra packages are required.
@@ -51,8 +51,9 @@ operations. Trading winner selection runs separately in the full simulation.
 
 The propagation cases label the priority generation path. `legacy` samples
 each follower priority as before, while `calendar` uses priority 2 with no
-such draw. Even with identical starting seeds, later random draws and reply
-counts may therefore differ. Compare the recorded `work` for each batch.
+such draw. Contact trials and delays use separate per-trader streams in
+both paths. Extra legacy priority draws cannot shift those streams. Compare
+the recorded `work` for each batch.
 
 In snapshot names, n counts prices per side, d is the requested depth per
 side and density counts one-unit orders per price. The snapshot component
