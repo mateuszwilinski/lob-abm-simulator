@@ -191,3 +191,24 @@ end
     @test legacy["activation_priority"] == rand(copy(Random.default_rng()), 2:2_000_000_000_000)
     @test merge(legacy, Dict("activation_priority"=>2)) == calendar
 end
+
+@testset "Fixed heterogeneous path through the first shock ($mode)" for mode in ("random", "fifo")
+    function prefix_run(stop)
+        cfg = short_classification()
+        cfg["scheduler"] = Dict("tie_break"=>mode)
+        cfg["snapshots"] = true
+        cfg["levels"] = 2
+        # Both setups build the same 60,000-step fundamental path.
+        s = Experiments.setup(cfg)
+        s.params["end_time"] = stop
+        @test s.params["fundamental_dynamics"][14999:15000] == [100.0, 70.0]
+        return trading_trace(s)
+    end
+    short, early = prefix_run(15010)
+    long, full = prefix_run(15020)
+    through = findall(e -> e.time <= 15010, long["events"])
+    @test isequal(early, [m for m in full if m["activation_time"] <= 15010])
+    @test isequal(short["mid_price"], long["mid_price"][1:15010])
+    @test isequal(short["events"], long["events"][through])
+    @test isequal(short["snapshots"], long["snapshots"][through])
+end

@@ -46,3 +46,13 @@ end
     @test isequal(expected, result)
     @test isequal(final_state(plain), final_state(observed))
 end
+
+@testset "Selection counts exclude settlements" begin
+    s = Experiments.setup(short_classification())
+    s.params["end_time"] = 1
+    counts = SchedulerCounts()
+    diagnose(s, counts)
+    @test counts.max_eligible == counts.decisions == 60
+    @test counts.tied_decisions == 59
+    @test counts.processed == counts.decisions + get(counts.actions, "UPDATE_ORDER", 0)
+end

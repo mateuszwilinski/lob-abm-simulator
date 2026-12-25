@@ -109,6 +109,11 @@ repetitions for each, reusing B, E and E10 at the shared points.
 | T36, T144 | B at 36,000 or 144,000 units |
 | Em, E1, E5 | E with only prices, or with events and depth 1 or 5 |
 
+The workloads use the calendar's default random tie rule, neutral type ranks
+and a tie seed derived from 17. Scheduler policy and the propagation priority
+rule can both change trajectories. Compare work counts and recording loads
+alongside times when using results from another scheduler version.
+
 The study saves the resolved config and ordered graph. When `LOB_REFERENCE`
 points to the archived input root, it checks the original graph bytes for
 standard network cases before warm-up. Network size variants generate their
@@ -133,8 +138,14 @@ finishes. Keep completed rows if a process stops early.
   Every dequeue is a completed action on a successful run. The cutoff observes
   the first future message without removing it. Earlier revisions could count
   one extra dequeue or leave same-time work pending at the horizon.
-  Self and propagated counts classify network
-  order actions by message origin, including attempts blocked by the budget.
+  The separate selection callback counts non-settlement activations as
+  `decisions`, including cancellations. A `tied_decisions` count increases
+  each time at least two decisions remain eligible after applying rank and
+  priority. With no intervening arrivals, k equal decisions contribute k−1
+  ties, even under FIFO. `max_eligible` records the largest eligible decision
+  count at a selection. The counters exclude priority-zero updates.
+  Self and propagated counts classify network order actions by message
+  origin, including attempts blocked by the budget.
   Events count only recorded activity. A has no event data. Final book and
   agent state are compared against the uninstrumented warm-up with NaN-aware
   equality and FIFO order within each price.

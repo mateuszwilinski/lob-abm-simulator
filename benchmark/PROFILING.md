@@ -45,6 +45,9 @@ unprofiled reference checked internally against each repetition.
 - `categories.csv` partitions the same stacks without overlap. Each stack
   goes to the first specific operation found walking from the leaf to its
   callers. `queue_calendar` includes the calendar and its binary heap.
+  `queue_selection` covers dispatch, rank lookup and choosing among eligible
+  occurrences. `queue_setup` covers policy initialization. Inner heap
+  operations inside dispatch still count under `queue_calendar`.
   `queue_hash` requires a hash frame under a legacy priority queue operation.
   Other legacy operations use `queue_legacy`. Shared scheduler wrappers use
   `queue_wrapper` if no inner queue frame was identified. A warning about
@@ -61,4 +64,7 @@ unprofiled reference checked internally against each repetition.
   pending message and recipient, recorded containers and runtime depth.
   The queue checks cover head inspection, removal and batch insertion, plus
   individual operations for the backend in the current experiment setup.
+  Calendar inference also covers policy construction, `_take!` and
+  `_winner`, and the calendar-specific NetTrader calls. Building the
+  inspection policy uses a fresh queue and leaves the simulation RNGs alone.
   An inferred abstract type alone does not quantify dispatch overhead.

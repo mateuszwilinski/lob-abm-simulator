@@ -8,7 +8,12 @@ mutable struct SchedulerCounts
     self_orders::Int
     actions::Dict{String,Int}
     cutoff_time::Union{Nothing,Int}
+    decisions::Int
+    tied_decisions::Int
+    max_eligible::Int
 end
+SchedulerCounts(enqueued, dequeued, processed, max_queue, propagated, self_orders, actions, cutoff) =
+    SchedulerCounts(enqueued, dequeued, processed, max_queue, propagated, self_orders, actions, cutoff, 0, 0, 0)
 SchedulerCounts() = SchedulerCounts(0, 0, 0, 0, 0, 0, Dict{String,Int}(), nothing)
 
 function (c::SchedulerCounts)(stage, msg, added, depth)
@@ -34,6 +39,20 @@ function (c::SchedulerCounts)(stage, msg, added, depth)
     end
 end
 
-function diagnose(state, counts)
-    return LOBABMSimulator._run_simulation(state.agents, state.book, state.messages, state.params, counts)
+# Count dispatches where a choice exists, including FIFO choices. A fixed
+# group of k decisions contributes k-1 ties. Settlements never compete.
+function _selection_counter(c::SchedulerCounts, ::LOBABMSimulator.EventCalendar)
+    return function (entry, rank, eligible, chosen)
+        @assert 1 <= chosen <= eligible
+        entry.key[2] == 0 && return
+        c.decisions += 1
+        c.tied_decisions += eligible > 1
+        c.max_eligible = max(c.max_eligible, eligible)
+    end
+end
+_selection_counter(observer, queue) = nothing
+
+function diagnose(state, observer, selection=_selection_counter(observer, state.messages))
+    return LOBABMSimulator._run_simulation(state.agents, state.book, state.messages, state.params,
+                                          observer, selection)
 end
