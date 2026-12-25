@@ -180,6 +180,8 @@ function read_settings(path)
         end
     end
     native!(cfg, "seed")
+    model_rng = get(cfg, "model_rng", nothing)
+    model_rng isa Dict && native!(model_rng, "seed")
     scheduler = get(cfg, "scheduler", nothing)
     if scheduler isa Dict
         native!(scheduler, "tie_seed")

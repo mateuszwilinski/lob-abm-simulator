@@ -25,7 +25,8 @@ end
 
 Initiate MarketMaker "agent" on the "book", for simulation with "params".
 """
-function initiate!(agent::MarketMaker, book::Book, params::Dict)
+function initiate!(agent::MarketMaker, book::Book, params::Dict,
+                   streams::NamedTuple=standalone_streams(agent))
     msg = Dict{String, Union{String, Int64, Float64, Bool}}()
     msg["recipient"] = agent.id
     msg["book"] = book.symbol
@@ -46,7 +47,8 @@ end
 Activate an agent, trade or cancel an existing trade and send a new message.
 """
 function action!(agent::MarketMaker, book::Book, agents::Dict{Int64, Agent},
-                 params::Dict, simulation::Dict, msg::Dict)
+                 params::Dict, simulation::Dict, msg::Dict,
+                 streams::NamedTuple=standalone_streams(agent), inputs=nothing)
     # initialise new messages
     msgs = Vector{Dict}()
     
@@ -81,10 +83,9 @@ function action!(agent::MarketMaker, book::Book, agents::Dict{Int64, Agent},
         end
 
         # send next ladder message
-        activation_time_diff = ceil(Int64, rand(Exponential(agent.rate)))
-        response = copy(msg)
-        response["activation_time"] += activation_time_diff
-        push!(msgs, response)
+        renewal = self_msg(msg, agent.rate, streams.maker_clock)
+        push!(msgs, renewal)
+        observe_attempt(inputs, agent, msg, renewal, ())
     elseif msg["action"] == "UPDATE_ORDER"
         nothing
     else

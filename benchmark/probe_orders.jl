@@ -1,6 +1,6 @@
 module ProbeOrders
 
-using LOBABMSimulator, Random, TOML
+using LOBABMSimulator, TOML
 
 include(joinpath(@__DIR__, "..", "experiments", "Experiments.jl"))
 
@@ -175,7 +175,6 @@ function initialized_book()
     pending = copy(raw)
     cfg = Dict{String,Any}("family"=>"net", "seed"=>17, "init_size"=>1, "init_volume"=>2,
                            "init_book_sigma"=>4.0, "fundamental_price"=>100.0)
-    Random.seed!(cfg["seed"])
     Experiments.fill_book!(book, agents, cfg; draw_price=(f, sigma) -> popfirst!(pending))
     orders = sort([o for a in values(agents) for o in values(a.orders)]; by=o->o.id)
     return Dict("raw"=>raw, "seed"=>cfg["seed"], "fundamental"=>cfg["fundamental_price"],

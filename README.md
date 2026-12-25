@@ -144,13 +144,63 @@ The seed domain is `0:typemax(Int)`. In `activation-v1`, an omitted tie seed
 is the effective simulation seed XOR `0x5343484544554c45` (ASCII "SCHEDULE").
 For direct calls without `params["seed"]` the base seed is zero. An explicit
 tie seed overrides derivation, including when `--seed` changes. This stream
-is separate from strategy randomness. Direct callers still seed their own
-strategy stream.
+is separate from model randomness, even for equal explicit seeds.
 
-Trajectories can differ from 1.3b. In addition to decision and credit order,
-the calendar path now uses a common follower priority and omits the former
-random priority draw. Later strategy draws can therefore change even before
-the first tie. Different decisions may also consume different draws.
+#### Paired experiments and model-rng-v1
+
+Set the simulation seed with TOML `seed`, `--seed`, or a native nonnegative
+`Int` in `params["seed"]` for direct calls. Both queue backends default to 0
+for direct calls with no seed. Each setup creates private book generators.
+Each simulation creates private generators for its built-in agents. Neither
+operation consumes or reseeds Julia's default RNG. A direct run can use
+
+```julia
+params["seed"] = 17
+result = run_simulation(agents, book, messages, params)
+```
+
+For reproducible comparisons, keep the same Julia version, manifest,
+population and enumeration, parameters, initial conditions, seed and
+fundamental path. Match by **trader ID, action family and attempt number**.
+Changing graph or scheduler preserves source clocks and raw innovations.
+This includes suppressed orders, failed spread tests and cancellation
+attempts with no live orders. A chartist or fundamentalist draws signal and
+latent size on every market attempt. A skipped signal creates no order.
+The taker plan includes side, chunk delays and sizes, with its next parent
+scheduled after the accumulated chunk delays and the independent gap.
+
+A price or trading side can depend on the current book. Fills, realized
+sizes, cancellations, budgets, propagation opportunities and cascades can
+change. Positive links are visited in input order. Zero weights consume
+no trials. Individual cascades across different active graphs are unpaired.
+The graph generator and its seed remain separate. Initiation follows agent
+dictionary order. Network seeds sample its keys directly. Heterogeneous
+seeds sample a filtered vector of eligible IDs in that same order.
+
+On 64-bit Julia each role uses
+`Random.Xoshiro(UInt64[0x4c4f4241424d524e, 1, seed, reinterpret(UInt64, id), role])`.
+The stable codes in [model_rng.jl](src/model_rng.jl) use the actual trader
+ID, except for the initial book, which uses ID 0.
+
+| Role | Draws in order within an attempt |
+| --- | --- |
+| 1, 2 | Limit and market clocks respectively, from initiation through renewal |
+| 3 | Stochastic cancellation clock |
+| 4 | Limit marks. NetTrader draws size, price, side. NoiseTrader draws price, size, side. Chartist and Fundamentalist draw signal and size. |
+| 5 | Market marks. NetTrader and NoiseTrader draw size and side. Chartist and Fundamentalist draw signal and latent size. |
+| 6 | Uniform target from live order keys when available |
+| 7, 8 | Network contact trials and transmission delays respectively |
+| 9, 10 | Follower limit size and price, or follower market size. Side is inherited. |
+| 11 | Legacy queue follower priority. The calendar uses 2. |
+| 12 | Maker renewal after deterministic opening |
+| 13, 14 | Taker parent clock and order plan respectively |
+| 15, 16 | Initial price proposals and owner sampling respectively |
+
+This changes seeded trajectories from 1.3c. The scheduler still uses
+`activation-v1`. Low-level strategy calls without an explicit stream bundle
+retain their standalone default RNG behavior. Custom agents, callbacks and
+injected price samplers control their own randomness. Avoid drawing from
+a shared generator in these extensions when pairing experiments.
 
 #### Preloading and inspecting work
 
@@ -306,9 +356,9 @@ state = Experiments.setup(cfg)
 result = Experiments.simulate(state)
 ```
 
-Call `setup` afresh for each run, immediately followed by `simulate`. Setup
-seeds Julia's random stream just before filling the initial book. Each network
-run constructs a fresh budget shared by its own agents.
+Call `setup` afresh for each run. You can prepare multiple independent states
+before simulating them in either order. Each network run constructs a fresh
+budget shared by its own agents.
 
 ### Heterogeneous population
 
@@ -417,10 +467,11 @@ CSV matches the recorded digest. A mismatch reports the file and both hashes.
 
 The saved configuration preserves an omitted tie seed. Metadata records the
 scheduler version, generator, derivation, mode, effective seed, whether it
-was explicit and all six ranks. Strict replay checks these before creating
-the destination. For a historical run without compatible scheduler metadata,
-use its recorded revision. Older presets remain usable with `--config` under
-the current scheduling rules.
+was explicit and all six ranks. The separate `model_rng` table records
+the version, generator, seed, derivation and role map version. Strict replay
+checks both tables before creating the destination. Use the recorded
+revision for historical runs with missing or incompatible metadata. Older
+presets remain usable with `--config` under the current rules.
 
 **Starting a variation** with `--config results/ring-17/config.toml` allows
 overrides such as `--seed 18`. This checks the saved configuration and

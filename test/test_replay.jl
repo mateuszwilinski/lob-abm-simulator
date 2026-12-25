@@ -54,6 +54,29 @@
             save(bad)
             @test_throws "scheduler metadata" driver(args)
             @test !ispath(dest)
+
+            # A 1.3c run has scheduler metadata but no isolated model streams.
+            historical = delete!(copy(meta), "model_rng")
+            save(historical)
+            @test_throws "recorded revision $(meta["revision"])" driver(args)
+            @test !ispath(dest)
+            @test Experiments.resolve(Symbol(kind), ["--config", cfgfile]).config["seed"] == 17
+
+            policy = meta["model_rng"]
+            reject_rng = function (replacement)
+                save(merge(meta, Dict("model_rng" => replacement)))
+                @test_throws "model RNG metadata" driver(args)
+                @test !ispath(dest)
+            end
+            reject_rng("model-rng-v1")
+            reject_rng(delete!(copy(policy), "seed"))
+            for (field, value) in (("version", "obsolete"), ("generator", "other"),
+                                   ("derivation", "other"), ("role_map", 2),
+                                   ("role_map", true), ("role_map", 1.0), ("seed", 18),
+                                   ("seed", 17.0), ("seed", "17"), ("unexpected", true))
+                reject_rng(merge(policy, Dict(field => value)))
+            end
+
             for name in ["config.toml"; collect(keys(files))]
                 bad = deepcopy(meta)
                 delete!(bad["files"][name], "sha256")
@@ -100,6 +123,7 @@
             run = TOML.parsefile(joinpath(dest, "metadata.toml"))
             @test run["status"] == "complete" && run["replay"]["outcome"] == "matched"
             @test run["replay"]["source_run"] == src
+            @test run["model_rng"] == policy
             @test keys(run["replay"]["expected_sha256"]) == keys(files)
             @test_throws ArgumentError driver(args)  # Destination exists.
             @test snapshot(src) == original
@@ -154,12 +178,14 @@ end
             meta = TOML.parsefile(joinpath(src, "metadata.toml"))
             policy = meta["scheduler"]
             @test policy["explicit"] === true && policy["tie_seed"] === 0 && meta["seed"] === 0
+            @test meta["model_rng"]["seed"] === 0
             @test policy["tie_break"] == mode
             @test policy["agent_priority"]["MarketMaker"] == -1
             @test policy["agent_priority"]["MarketTaker"] == 1
             @test policy["agent_priority"]["NetTrader"] == 0
             changed = Experiments.resolve(kind, ["--config", saved, "--seed", "17"]).config
             @test changed["seed"] == 17 && Experiments.scheduler_metadata(changed) == policy
+            @test Experiments.model_rng_metadata(changed)["seed"] === 17
             state = Experiments.setup(changed)
             @test state.params["scheduler"] == changed["scheduler"]
             state.params["scheduler"]["agent_priority"]["MarketMaker"] = 9
@@ -172,16 +198,14 @@ end
             @test !haskey(changed["scheduler"], "tie_seed")
 
             args = ["--replay", src, "--run-dir", dst]
-            if kind === :simple
-                # The opening maker tie is resolved in a new Julia process.
-                project = normpath(@__DIR__, "..")
-                script = joinpath(project, "experiments", "run_simple_abm.jl")
-                run(`$(Base.julia_cmd()) --startup-file=no --project=$project $script $args`)
-            else
-                driver(args)
-            end
+            # Reconstruct the model and scheduler streams in a fresh process.
+            project = normpath(@__DIR__, "..")
+            script = joinpath(project, "experiments", "run_$(kind)_abm.jl")
+            run(`$(Base.julia_cmd()) --startup-file=no --project=$project $script $args`)
             @test output_bytes(src) == output_bytes(dst)
-            @test TOML.parsefile(joinpath(dst, "metadata.toml"))["scheduler"] == policy
+            replayed = TOML.parsefile(joinpath(dst, "metadata.toml"))
+            @test replayed["scheduler"] == policy
+            @test replayed["model_rng"] == meta["model_rng"]
 
             # Long decimal TOML literals can be returned as Int128 on Julia 1.12.
             cfg["seed"] = cfg["scheduler"]["tie_seed"] = typemax(Int)
@@ -189,6 +213,7 @@ end
             Experiments.save_toml(preset, cfg)
             high = joinpath(tmp, "$kind-high")
             driver(["--config", preset, "--run-dir", high])
+            @test Experiments.read_settings(joinpath(high, "metadata.toml"))["model_rng"]["seed"] === typemax(Int)
             driver(["--replay", high, "--run-dir", high * "-copy"])
             @test output_bytes(high) == output_bytes(high * "-copy")
             cfg["scheduler"]["tie_seed"] = Int128(typemax(Int)) + 1

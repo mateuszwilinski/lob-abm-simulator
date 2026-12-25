@@ -3,7 +3,6 @@ module Micro
 using ArgParse
 using DataStructures: PriorityQueue, dequeue!
 using LOBABMSimulator
-using Random: seed!
 using StaticArrays: SVector, @MVector
 using Statistics: quantile
 
@@ -73,10 +72,9 @@ function matching(ctx)
 end
 
 function queue(ctx, state)
-    seed!(17)
     msgs = Dict[]
     for a in values(state.agents)
-        append!(msgs, LOB.initiate!(a, state.book, state.params))
+        append!(msgs, LOB.initiate!(a, state.book, state.params, LOB.agent_streams(17, a)))
     end
     @assert length(msgs) == 3000
     # Drain a fresh reference directly. Copying a PriorityQueue can reorder ties.
@@ -125,11 +123,11 @@ function network(ctx, tmp)
         agent = argmax(a -> length(a.neighbors), values(state.agents))
         degree = length(agent.neighbors)
         @assert case == "B" ? degree == 8 : degree > 8
-        msg = LOB.initiate!(agent, state.book, state.params)[2]
+        msg = LOB.initiate!(agent, state.book, state.params, LOB.agent_streams(17, agent))[2]
         msg["is_bid"] = true
-        reset = _ -> (seed!(17); (agent, msg))
+        reset = _ -> (agent, msg, LOB.agent_streams(17, agent))
         for (name, calendar) in (("legacy", false), ("calendar", true))
-            send = x -> sum(length(LOB.msgs_to_neigbors(x[1], x[2], calendar)) for _ in 1:128)
+            send = x -> sum(length(LOB.msgs_to_neigbors(x[1], x[2], calendar, x[3])) for _ in 1:128)
             replies = send(reset(0))
             @assert replies > 0
             measure(ctx, "propagate_$(name)_$(case)_degree$degree", reset, send,

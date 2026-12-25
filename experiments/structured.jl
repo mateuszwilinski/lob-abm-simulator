@@ -51,6 +51,11 @@ end
 
 scheduler_metadata(cfg) = LOBABMSimulator.scheduler_metadata(get(cfg, "scheduler", Dict()), cfg["seed"])
 
+model_rng_metadata(cfg) = Dict(
+    "version" => LOBABMSimulator.MODEL_RNG_VERSION, "generator" => "Random.Xoshiro",
+    "seed" => cfg["seed"], "role_map" => 1,
+    "derivation" => "UInt64[0x4c4f4241424d524e, 1, seed, reinterpret(UInt64, id), role]")
+
 # Require exact scalar types. Ordinary dictionary equality equates false, 0 and 0.0.
 same_setting(saved, expected) = typeof(saved) === typeof(expected) && saved == expected
 same_setting(saved, expected::AbstractDict) = saved isa AbstractDict && keys(saved) == keys(expected) &&
@@ -58,10 +63,13 @@ same_setting(saved, expected::AbstractDict) = saved isa AbstractDict && keys(sav
 
 """Verify archived inputs and any retained outputs before creating the destination."""
 function replay_inputs(src, dir, cfg, meta)
+    revision = get(meta, "revision", "unknown")
     if get(meta, "seed", nothing) !== cfg["seed"] ||
        !same_setting(get(meta, "scheduler", nothing), scheduler_metadata(cfg))
-        revision = get(meta, "revision", "unknown")
         throw(ArgumentError("Missing or incompatible scheduler metadata. Replay with the recorded revision $revision."))
+    end
+    if !same_setting(get(meta, "model_rng", nothing), model_rng_metadata(cfg))
+        throw(ArgumentError("Missing or incompatible model RNG metadata. Replay with the recorded revision $revision."))
     end
 
     # A nested destination would modify the source, even through a symlink.
@@ -91,7 +99,7 @@ function replay_inputs(src, dir, cfg, meta)
             check_digest(path, hashes[name], checksum(path))
         end
     end
-    return Dict{String,Any}("source_run" => src, "source_revision" => get(meta, "revision", "unknown"),
+    return Dict{String,Any}("source_run" => src, "source_revision" => revision,
                             "config_sha256" => recorded_digest(meta, "config.toml"),
                             "expected_sha256" => hashes, "outcome" => "running")
 end
@@ -108,6 +116,7 @@ function run_metadata(spec)
         "julia" => string(VERSION), "platform" => Sys.MACHINE, "cpu" => Sys.CPU_NAME,
         "threads" => Threads.nthreads(), "seed" => cfg["seed"], "time_unit" => cfg["time_unit"],
         "scheduler" => scheduler_metadata(cfg),
+        "model_rng" => model_rng_metadata(cfg),
         "switch_indices" => [k * (cfg["end_time"] ÷ 4) for k in eachindex(cfg["quarter_prices"])],
         "graph" => Dict{String,Any}("source" => get(cfg, "net", "none"),
             "seed" => get(cfg, "graph_seed", cfg["family"] == "net" ? "unknown" : "none")),

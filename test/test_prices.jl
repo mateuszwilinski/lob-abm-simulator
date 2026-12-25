@@ -112,7 +112,6 @@
     function generated!(b, owners, f, proposals)
         cfg = Dict{String,Any}("seed"=>17, "family"=>"net", "fundamental_price"=>f,
                                "init_volume"=>length(proposals), "init_size"=>1, "init_book_sigma"=>4.0)
-        Random.seed!(17)
         pending = copy(proposals)
         Experiments.fill_book!(b, owners, cfg; draw_price=(f, sigma) -> popfirst!(pending))
         @test isempty(pending) && b.highest_id == length(proposals) && b.seeding
@@ -148,22 +147,66 @@
         end
     end
 
-    @testset "Simple seed 17 preserves proposals and subsequent draws" begin
-        function initialize(tick)
-            cfg = Experiments.resolve(:simple, ["--tick_size", string(tick), "--seed","17", "-e","4000"]).config
-            (; book, agents) = Experiments.setup(cfg)
-            draws = [rand() for _ in 1:12]
-            by_id = sort([(o.id, o.agent, o.is_bid, get_size(o), o.price)
-                          for a in values(agents) for o in values(a.orders)])
-            return (; book, by_id, draws)
+    @testset "Seed 17 book streams, owners and FIFO" begin
+        function check_initial(cfg, tick, sigma)
+            settings = merge(cfg, Dict("tick_size"=>tick, "init_book_sigma"=>sigma))
+            seen = Tuple{Int,Int,Float64}[]
+            observe(stage, owner, action, id, time, marks) = push!(seen, (id, owner, only(marks)))
+            streams = Ref{NamedTuple}()
+            before = copy(Random.default_rng())
+            (; book, agents) = Experiments.setup(settings; inputs=observe, capture=s -> (streams[] = s))
+            @test rand(before, UInt64, 12) == rand(copy(Random.default_rng()), UInt64, 12)
+
+            # Independent model-rng-v1 oracle. The simple experiment samples a
+            # filtered vector in key order. The network samples the key set itself.
+            price = Xoshiro(UInt64[0x4c4f4241424d524e, 1, 17, 0, 15])
+            owner = Xoshiro(UInt64[0x4c4f4241424d524e, 1, 17, 0, 16])
+            eligible = cfg["family"] == "net" ? keys(agents) :
+                [i for i in keys(agents) if agents[i] isa Union{Fundamentalist,Chartist,NoiseTrader}]
+            expected = [(i, rand(owner, eligible), 100.0 + sigma * randn(price)) for i in 1:100]
+            @test isequal(seen, expected)
+            @test rand(copy(streams[].price), UInt64, 12) == rand(price, UInt64, 12)
+            @test rand(copy(streams[].owner), UInt64, 12) == rand(owner, UInt64, 12)
+
+            # F is exactly on both grids. A collision moves only the shared
+            # level, one tick outwards on each side, before merging queues.
+            rounded(p) = tick == 0.0 ? p : tick == 0.01 ? round(p; digits=2) : round(4p) / 4
+            bids = [rounded(p) for (_, _, p) in expected if p < 100.0]
+            asks = [rounded(p) for (_, _, p) in expected if p >= 100.0]
+            lock = maximum(bids) == minimum(asks)
+            if sigma == 0.1
+                @test lock
+            end
+            for (bid, side) in ((true, book.bids), (false, book.asks))
+                levels = Dict{Float64,Vector{Int}}()
+                for (id, _, p) in expected
+                    (p < 100.0) == bid || continue
+                    key = rounded(p)
+                    if lock && key == 100.0
+                        key += bid ? -tick : tick
+                    end
+                    push!(get!(levels, key, Int[]), id)
+                end
+                @test Dict(p => [o.id for o in q] for (p,q) in side) == levels
+                @test (bid ? book.best_bid : book.best_ask) == (bid ? maximum : minimum)(keys(levels))
+                @test all(o.price == p && o.is_bid == bid && get_size(o) == 1 &&
+                          o.agent == expected[o.id][2] && agents[o.agent].orders[o.id] === o &&
+                          book.owners[o.agent][o.id].size === o.size for (p,q) in side for o in q)
+            end
+            @test sum(length(a.orders) for a in values(agents)) == book.highest_id == 100
+            return seen
         end
-        raw, cent, quarter = initialize.((0.0, 0.01, 0.25))
-        @test raw.draws == cent.draws == quarter.draws
-        @test length(raw.by_id) == length(cent.by_id) == length(quarter.by_id) == 100
-        @test all(a[1:4] == c[1:4] == q[1:4] for (a,c,q) in zip(raw.by_id,cent.by_id,quarter.by_id))
-        @test (cent.book.best_bid,cent.book.best_ask) == (99.92,100.10)
-        @test (quarter.book.best_bid,quarter.book.best_ask) == (99.75,100.25)
-        @test [o.id for o in quarter.book.bids[99.75]] == [52,55,76,96]
-        @test [o.id for o in quarter.book.asks[100.25]] == [22,48,85,93]
+        mktempdir() do dir
+            path = joinpath(dir, "empty.csv")
+            write(path, "")
+            for kind in (:simple, :net)
+                args = ["--seed", "17", "-e", "4000"]
+                kind == :net && append!(args, ["--net", path, "--agents", "13"])
+                cfg = Experiments.resolve(kind, args).config
+                raw, cent, quarter = [check_initial(cfg, tick, 4.0) for tick in (0.0, 0.01, 0.25)]
+                @test raw == cent == quarter
+                check_initial(cfg, 0.25, 0.1) # force a seeded collision
+            end
+        end
     end
 end

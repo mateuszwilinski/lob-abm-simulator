@@ -25,8 +25,8 @@ function check_activity(result, params, agents)
 end
 
 @testset "Network trading" begin
-    Random.seed!(17)
     params = integration_params(snapshots = false)
+    params["seed"] = 17
     book = Book("ABC", params["tick_size"]; id_policy=:increasing)
     agents = Dict{Int, Agent}()
     for i in 1:4
@@ -43,8 +43,8 @@ end
 end
 
 @testset "Heterogeneous trading with snapshots" begin
-    Random.seed!(23)
     params = integration_params(snapshots = true)
+    params["seed"] = 23
     book = Book("ABC", params["tick_size"]; id_policy=:increasing)
     agents = Dict{Int, Agent}(
         1 => NoiseTrader(1, 2.0, 6.0, 12.0, 0.2, 2, 0.5),

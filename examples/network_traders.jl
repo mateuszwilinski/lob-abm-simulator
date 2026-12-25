@@ -1,10 +1,8 @@
 # From the repository root, run julia --project=. examples/network_traders.jl
 using LOBABMSimulator
-using Random
 
 """Run four NetTraders on a ring and count the recorded executions."""
 function main()
-    Random.seed!(42)
     agents = Dict{Int, Agent}()
     for id in 1:4
         budget = Budget(500, 50_000.0)
@@ -21,6 +19,7 @@ function main()
     book = Book("ABC", 0.01; id_policy=:increasing)
     end_time = 100
     params = Dict{String, Any}(
+        "seed" => 42,
         "initial_time" => 1,
         "end_time" => end_time,
         "first_id" => 0,

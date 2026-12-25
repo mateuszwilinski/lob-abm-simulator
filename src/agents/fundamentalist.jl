@@ -31,13 +31,14 @@ end
 
 Initiate NoiseTrader "agent" on the "book", for simulation with "params".
 """
-function initiate!(agent::Fundamentalist, book::Book, params::Dict)
+function initiate!(agent::Fundamentalist, book::Book, params::Dict,
+                   streams::NamedTuple=standalone_streams(agent))
     lmt_msg = Dict{String, Union{String, Int64, Float64, Bool}}()
     lmt_msg["recipient"] = agent.id
     lmt_msg["book"] = book.symbol
 
     lmt_msg["activation_time"] = ceil(Int64, params["initial_time"] +
-                                  rand(Exponential(agent.limit_rate)))
+                                  rand(streams.limit_clock, Exponential(agent.limit_rate)))
     lmt_msg["activation_priority"] = 1
     lmt_msg["action"] = "LIMIT_ORDER"
     
@@ -46,7 +47,7 @@ function initiate!(agent::Fundamentalist, book::Book, params::Dict)
     mkt_msg["book"] = book.symbol
 
     mkt_msg["activation_time"] = ceil(Int64, params["initial_time"] +
-                                  rand(Exponential(agent.market_rate)))
+                                  rand(streams.market_clock, Exponential(agent.market_rate)))
     mkt_msg["activation_priority"] = 1
     mkt_msg["action"] = "MARKET_ORDER"
     
@@ -62,7 +63,8 @@ end
 Activate an agent, trade or cancel an existing trade and send a new message.
 """
 function action!(agent::Fundamentalist, book::Book, agents::Dict{Int64, Agent},
-                 params::Dict, simulation::Dict, msg::Dict)
+                 params::Dict, simulation::Dict, msg::Dict,
+                 streams::NamedTuple=standalone_streams(agent), inputs=nothing)
     # initialise new messages
     msgs = Vector{Dict}()
     
@@ -74,12 +76,14 @@ function action!(agent::Fundamentalist, book::Book, agents::Dict{Int64, Agent},
         if isnan(current_mid_price)
             current_mid_price = fundamental_price
         end
-        ret = agent.coeff * (fundamental_price - current_mid_price) + randn() * agent.sigma
+        signal_z = randn(streams.limit_marks)
+        ret = agent.coeff * (fundamental_price - current_mid_price) + signal_z * agent.sigma
         expected_price = current_mid_price + ret
 
         is_bid = (ret > 0.0)
         id = next_order_id!(simulation)
-        order_size = round(Int64, max(1, randn()*agent.size_sigma + agent.size))
+        size_z = randn(streams.limit_marks)
+        order_size = round(Int64, max(1, size_z * agent.size_sigma + agent.size))
 
         order = LimitOrder(book, expected_price, order_size, is_bid, id, agent.id;
                            context=(simulation, params))
@@ -102,21 +106,23 @@ function action!(agent::Fundamentalist, book::Book, agents::Dict{Int64, Agent},
         push!(msgs, expire)
 
         # agent sends next order message
-        activation_time_diff = ceil(Int64, rand(Exponential(agent.limit_rate)))
-        response = copy(msg)
-        response["activation_time"] += activation_time_diff
-        push!(msgs, response)
+        renewal = self_msg(msg, agent.limit_rate, streams.limit_clock)
+        push!(msgs, renewal)
+        observe_attempt(inputs, agent, msg, renewal, (signal_z, size_z))
     elseif msg["action"] == "MARKET_ORDER"
         # sending market order
         current_mid_price = mid_price(book)
         fundamental_price = params["fundamental_dynamics"][simulation["current_time"]]
-        ret = agent.coeff * (fundamental_price - current_mid_price) + randn() * agent.sigma
+        signal_z = randn(streams.market_marks)
+        ret = agent.coeff * (fundamental_price - current_mid_price) + signal_z * agent.sigma
 
+        # Reserve the size innovation even if this signal does not clear the spread.
+        size_z = randn(streams.market_marks)
         if (book.best_ask - book.best_bid - 2.0 * abs(ret)) < 0.0
             # prepare market order
             is_bid = (ret > 0.0)
             id = next_order_id!(simulation)
-            order_size = round(Int64, max(1, randn()*agent.size_sigma + agent.size))
+            order_size = round(Int64, max(1, size_z * agent.size_sigma + agent.size))
 
             order = MarketOrder(order_size, is_bid, id, agent.id, book.symbol)
 
@@ -129,10 +135,9 @@ function action!(agent::Fundamentalist, book::Book, agents::Dict{Int64, Agent},
         end
 
         # agent sends next order message
-        activation_time_diff = ceil(Int64, rand(Exponential(agent.market_rate)))
-        response = copy(msg)
-        response["activation_time"] += activation_time_diff
-        push!(msgs, response)
+        renewal = self_msg(msg, agent.market_rate, streams.market_clock)
+        push!(msgs, renewal)
+        observe_attempt(inputs, agent, msg, renewal, (signal_z, size_z))
     elseif msg["action"] == "CANCEL_ORDER"
         order_id = msg["order_id"]
         if order_id in keys(agent.orders)

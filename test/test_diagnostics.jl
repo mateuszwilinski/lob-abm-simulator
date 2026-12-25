@@ -25,17 +25,17 @@ end
         LOBABMSimulator.add_new_msgs!(messages, Dict[
             Dict("action"=>"UPDATE_ORDER", "activation_time"=>t,
                  "activation_priority"=>0, "recipient"=>1) for t in (4, 9)])
-        Random.seed!(17)
+        params["seed"] = 17
         return (; agents=Dict{Int,Agent}(1=>agent), book=Book("ABC", 0.01; id_policy=:increasing), messages, params)
     end
     plain = fixture()
     expected = Experiments.simulate(plain)
-    next_draws = rand(UInt64, 8)
+    next_draws = ambient_tail()
     counts = SchedulerCounts()
     observed = fixture()
     result = diagnose(observed, counts)
     @test counts.actions == Dict("UPDATE_ORDER" => 1)
-    @test rand(UInt64, 8) == next_draws
+    @test ambient_tail() == next_draws
     @test counts.processed == counts.dequeued == 1
     @test counts.enqueued == counts.max_queue == 5  # Two preloaded and three initial actions.
     @test length(observed.messages) == 4

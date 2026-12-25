@@ -1,6 +1,5 @@
 using LOBABMSimulator
 using DataStructures: PriorityQueue
-using Random
 
 include("setup.jl")
 
@@ -10,14 +9,13 @@ include("setup.jl")
 Add market makers to a market with noise traders.
 """
 function main()
-    Random.seed!(1)
-
     # Command line parameters
     N = try parse(Int64, ARGS[1]) catch e 10 end  # agents per family
     end_time = try parse(Int64, ARGS[2]) catch e 20 end  # simulation length
 
     # Simulation parameters
     params = Dict()
+    params["seed"] = 1
     params["end_time"] = end_time
     params["initial_time"] = 1
     params["fundamental_price"] = 10.0

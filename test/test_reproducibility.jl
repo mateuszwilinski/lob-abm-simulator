@@ -1,14 +1,22 @@
 include("final_state.jl")
 
+# Inspect scalar continuations on copies. Never advance a live generator.
+rng_tail(rng) = (r = copy(rng); ntuple(_ -> rand(r, UInt64), 4))
+ambient_tail() = rng_tail(Random.default_rng())
+stream_tail(model, q) = (Dict(id => map(rng_tail, streams) for (id, streams) in model),
+                         q isa EventCalendar ? rng_tail(q.rng) : nothing)
+
 function recorded_run(cfg, events, depth)
     config = copy(cfg)
     config["save_events"] = events
     config["snapshots"] = depth > 0
     config["levels"] = max(1, depth)
     state = Experiments.setup(config)
-    result = Experiments.simulate(state)
+    model = Ref{Any}()
+    result = LOBABMSimulator._run_simulation(state.agents, state.book, state.messages,
+        state.params, nothing; capture=x -> model[]=x)
     final = final_state(state)
-    return (; result, final)
+    return (; result, final, tail=stream_tail(model[], state.messages))
 end
 
 @testset "Experiment reproducibility" begin
@@ -78,6 +86,7 @@ end
                 # Empty price levels and market order prices may be NaN.
                 @test isequal(recorded.result["mid_price"], off.result["mid_price"])
                 @test isequal(recorded.final, off.final)
+                @test recorded.tail == off.tail
             end
             @test isequal(shallow.result["events"], events.result["events"])
             @test isequal(deep.result["events"], events.result["events"])

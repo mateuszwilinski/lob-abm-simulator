@@ -29,13 +29,14 @@ end
 
 Initiate MarketTaker "agent" on the "book", for simulation with "params".
 """
-function initiate!(agent::MarketTaker, book::Book, params::Dict)
+function initiate!(agent::MarketTaker, book::Book, params::Dict,
+                   streams::NamedTuple=standalone_streams(agent))
     msg = Dict{String, Union{String, Int64, Float64}}()
     msg["recipient"] = agent.id
     msg["book"] = book.symbol
 
     msg["activation_time"] = ceil(Int64, params["initial_time"] +
-                                  rand(Exponential(agent.rate)))
+                                  rand(streams.parent_clock, Exponential(agent.rate)))
     msg["activation_priority"] = 1
     
     msg["action"] = "BIG_ORDER"
@@ -51,33 +52,39 @@ end
 Activate an agent, trade or cancel an existing trade and send a new message.
 """
 function action!(agent::MarketTaker, book::Book, agents::Dict{Int64, Agent},
-                 params::Dict, simulation::Dict, msg::Dict)
+                 params::Dict, simulation::Dict, msg::Dict,
+                 streams::NamedTuple=standalone_streams(agent), inputs=nothing)
     # initialise new messages
     msgs = Vector{Dict}()
     
     # agent trades
     if msg["action"] == "BIG_ORDER"
         # smaller market orders
-        is_bid = rand(Bool)  # TODO: maybe this should be done at the message creation?
+        is_bid = rand(streams.plan, Bool)  # TODO: maybe this should be done at the message creation?
         order_time = 0
         chunk_sum = 0
         while chunk_sum < agent.size
-            order_time += round(Int64, max(1, randn()*agent.time_sigma + agent.exit_time))
+            delay_z = randn(streams.plan)
+            order_time += round(Int64, max(1, delay_z * agent.time_sigma + agent.exit_time))
             chunk_activation_time = msg["activation_time"] + order_time
 
-            chunk_size = round(Int64, max(1, randn()*agent.chunk_sigma + agent.chunk))
+            size_z = randn(streams.plan)
+            chunk_size = round(Int64, max(1, size_z * agent.chunk_sigma + agent.chunk))
             chunk_size = min(agent.size - chunk_sum, chunk_size)
             chunk_sum += chunk_size
 
             chunk_msg = create_next_chunk_msgs(agent.id, book.symbol, is_bid, chunk_activation_time, chunk_size)
             push!(msgs, chunk_msg)
+            inputs === nothing || inputs(:chunk, agent.id, msg["action"], msg["activation_time"],
+                                        chunk_activation_time, (delay_z, size_z, chunk_size, is_bid))
         end
 
         # next big order
-        activation_time_diff = ceil(Int64, order_time + rand(Exponential(agent.rate)))
+        activation_time_diff = ceil(Int64, order_time + rand(streams.parent_clock, Exponential(agent.rate)))
         response = copy(msg)
         response["activation_time"] += activation_time_diff
         push!(msgs, response)
+        observe_attempt(inputs, agent, msg, response, (is_bid,))
     elseif msg["action"] == "MARKET_ORDER"
         id = next_order_id!(simulation)
         order = MarketOrder(msg["chunk"], msg["is_bid"], id, agent.id, book.symbol)
