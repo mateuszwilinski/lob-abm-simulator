@@ -16,8 +16,8 @@ it unchanged while queued. Equal payloads are allowed.
 On a nonempty calendar, `first(calendar)` returns `message => (time, priority)`
 without removing it. `pop!(calendar)` removes and returns the original dictionary.
 """
-struct EventCalendar
-    heap::BinaryMinHeap{CalendarEntry}
+mutable struct EventCalendar
+    const heap::BinaryMinHeap{CalendarEntry}
     EventCalendar() = new(BinaryMinHeap{CalendarEntry}())
 end
 

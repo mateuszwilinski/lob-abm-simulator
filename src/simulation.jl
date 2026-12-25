@@ -21,7 +21,10 @@ end
 Run the agents on `book` using an `EventCalendar` or an ascending
 `DataStructures.PriorityQueue` with priorities matching each message's
 `(activation_time, activation_priority)`. The legacy queue requires unique
-dictionary keys. Both queues are used in place, including preloaded messages.
+dictionary keys and native `Int` values in both message fields and stored
+priority pairs. Ordinary `PriorityQueue()` works. Typed queues that convert
+these fields to `Float64`, `UInt64` or `Int32` are unsupported.
+Both queues are used in place, including preloaded messages.
 The agents, book and queue are mutated. Use fresh instances for independent runs.
 
 The parameter dictionary supplies `"initial_time"`, `"end_time"`, `"first_id"`

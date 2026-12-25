@@ -117,8 +117,11 @@ end
 `length(messages)` counts pending occurrences. `pop!(messages)` removes one
 and returns its dictionary. Existing callers can supply an ascending
 `DataStructures.PriorityQueue` in the same argument position. The simulator
-uses the supplied queue in place. Its keys must be distinct by dictionary
-value and each priority pair must match the corresponding message.
+uses the supplied queue in place. Keys must be distinct by dictionary value.
+The stored priority pair must match both scheduling fields exactly, with
+native `Int` values throughout. Ordinary `PriorityQueue()` works with native
+messages. Typed queues that convert timestamps or priorities to `Float64`,
+`UInt64` or `Int32` are unsupported.
 
 ```julia
 using DataStructures: PriorityQueue, enqueue!
