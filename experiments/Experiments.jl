@@ -50,7 +50,8 @@ function connect!(agents, cfg)
     return length(first_row)
 end
 
-initial_price(f, sigma) = f + randn() * sigma
+initial_price(rng, f, sigma) = f + randn(rng) * sigma
+initial_price(f, sigma) = initial_price(Random.default_rng(), f, sigma)
 
 function seed_error(err, cfg, book, id, owner, raw)
     seed = cfg["seed"]
@@ -69,7 +70,7 @@ function seed_quotes(orders)
     return bid, ask
 end
 
-function fill_book!(book, agents, cfg; draw_price=initial_price)
+function fill_book!(book, agents, cfg; draw_price=nothing, inputs=nothing, capture=nothing)
     book.seeding && isempty(book.bids) && isempty(book.asks) ||
         throw(ArgumentError("Generated liquidity requires an empty book during seeding"))
     # The two original samplers consume randomness differently. Keep both and
@@ -79,12 +80,16 @@ function fill_book!(book, agents, cfg; draw_price=initial_price)
         families = Symbol.(cfg["init_owners"])
         owners = [id for id in owners if nameof(typeof(agents[id])) in families]
     end
+    streams = LOBABMSimulator.book_streams(cfg["seed"])
+    capture === nothing || capture(streams)
     f = cfg["fundamental_price"]
     raw = Vector{Float64}(undef, cfg["init_volume"])
     orders = Vector{LimitOrder{Int,Float64}}(undef, length(raw))
     for id in eachindex(orders)
-        raw[id] = draw_price(f, cfg["init_book_sigma"])
-        owner = rand(owners)
+        sigma = cfg["init_book_sigma"]
+        raw[id] = draw_price === nothing ? initial_price(streams.price, f, sigma) : draw_price(f, sigma)
+        owner = rand(streams.owner, owners)
+        inputs === nothing || inputs(:seed, owner, "SEED", id, 0, (raw[id],))
         try
             orders[id] = LimitOrder(book, raw[id], cfg["init_size"], raw[id] < f, id, owner)
         catch err
@@ -118,8 +123,8 @@ function fill_book!(book, agents, cfg; draw_price=initial_price)
     end
 end
 
-"""Build fresh state from a resolved preset. Call simulate immediately after setup."""
-function setup(cfg)
+"""Build fresh state from a resolved preset. Book streams are local to this call."""
+function setup(cfg; inputs=nothing, capture=nothing)
     validate(cfg, Symbol(cfg["family"]))
     prices = fill(cfg["fundamental_price"], cfg["end_time"])
     for (k, price) in enumerate(cfg["quarter_prices"])
@@ -133,9 +138,8 @@ function setup(cfg)
     haskey(cfg, "scheduler") && (params["scheduler"] = deepcopy(cfg["scheduler"]))
     agents = make_agents(cfg["groups"])
     edges = cfg["family"] == "net" ? connect!(agents, cfg) : 0
-    Random.seed!(cfg["seed"])
     book = Book(cfg["symbol"], cfg["tick_size"]; id_policy=:increasing)
-    fill_book!(book, agents, cfg)
+    fill_book!(book, agents, cfg; inputs, capture)
     return (; agents, book, messages=EventCalendar(), params, edges)
 end
 
