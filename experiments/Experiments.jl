@@ -130,6 +130,7 @@ function setup(cfg)
                                         "init_book_sigma"))
     params["fundamental_dynamics"] = prices
     params["first_id"] = cfg["init_volume"] + 1
+    haskey(cfg, "scheduler") && (params["scheduler"] = deepcopy(cfg["scheduler"]))
     agents = make_agents(cfg["groups"])
     edges = cfg["family"] == "net" ? connect!(agents, cfg) : 0
     Random.seed!(cfg["seed"])

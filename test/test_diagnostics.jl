@@ -24,7 +24,7 @@ end
         messages = backend()
         LOBABMSimulator.add_new_msgs!(messages, Dict[
             Dict("action"=>"UPDATE_ORDER", "activation_time"=>t,
-                 "activation_priority"=>1, "recipient"=>1) for t in (4, 9)])
+                 "activation_priority"=>0, "recipient"=>1) for t in (4, 9)])
         Random.seed!(17)
         return (; agents=Dict{Int,Agent}(1=>agent), book=Book("ABC", 0.01; id_policy=:increasing), messages, params)
     end

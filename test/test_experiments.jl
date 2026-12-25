@@ -19,7 +19,7 @@ end
                g["sigma"], g["size"], g["size_sigma"], g["shares"], g["money"]) ===
               (1000.0, limit, market, 40000.0, 2.0, 5, 1.5, shares, money)
     end
-    for args in (["-e","7"], ["-e","4"], ["-e","10"], ["-p"], ["--mm1","-1"],
+    for args in (["-e","7"], ["-e","4"], ["-e","10"], ["-p"], ["--mm1","-1"], ["--seed","-1"],
                  ["--levels","0"], ["--tick_size","NaN"], ["--tick_size","-0.1"])
         @test_throws ArgumentError Experiments.resolve(:simple, args)
     end
@@ -58,6 +58,24 @@ end
         for (field, value) in (("bad", 1), ("save_events", 1), ("end_time", 0), ("seed", 3.0))
             save(merge(cfg, Dict(field => value)))
             @test_throws ArgumentError Experiments.resolve(:net, args)
+        end
+        function reject_policy(policy)
+            save(merge(cfg, Dict("scheduler" => policy)))
+            @test_throws ArgumentError Experiments.resolve(:net, args)
+        end
+        reject_policy("fifo")
+        reject_policy(Dict("unknown" => true))
+        reject_policy(Dict("tie_break" => "FIFO"))
+        reject_policy(Dict("tie_break" => 1))
+        reject_policy(Dict("agent_priority" => -1))
+        for seed in (-1, true, 1.0, "0")
+            reject_policy(Dict("tie_seed" => seed))
+        end
+        for name in ("Maker", "MarketMaker(1)", "1")
+            reject_policy(Dict("agent_priority" => Dict(name => -1)))
+        end
+        for rank in (false, 0.0, "-1")
+            reject_policy(Dict("agent_priority" => Dict("NetTrader" => rank)))
         end
     end
 end
@@ -103,6 +121,12 @@ end
             @test length(readlines(joinpath(dir, "mid_$(kind)_17_2.csv"))) == 4000
             meta = TOML.parsefile(joinpath(dir, "metadata.toml"))
             @test meta["status"] == "complete" && meta["overrides"]["seed"] == 17
+            @test !haskey(TOML.parsefile(saved), "scheduler")
+            policy = meta["scheduler"]
+            @test policy["tie_break"] == "random" && policy["explicit"] === false
+            @test keys(policy["agent_priority"]) == keys(Experiments.CONSTRUCTORS)
+            @test all(iszero, values(policy["agent_priority"]))
+            @test policy["tie_seed"] == LOBABMSimulator.scheduler_settings(Dict(), 17).tie_seed
             @test meta["counts"]["events"] == meta["counts"]["snapshots"] > 0
             @test meta["counts"]["submissions"] > 0
             for (file, info) in meta["files"]

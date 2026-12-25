@@ -97,6 +97,7 @@ function validate(cfg, kind)
         "end_time"=>Int, "save_events"=>Bool, "snapshots"=>Bool, "levels"=>Int,
         "fundamental_price"=>Float64, "quarter_prices"=>Vector, "init_volume"=>Int,
         "init_size"=>Int, "init_book_sigma"=>Float64, "groups"=>Vector)
+    haskey(cfg, "scheduler") && (fields["scheduler"] = AbstractDict)
     if network
         fields["net"] = String
         haskey(cfg, "network_sha256") && (fields["network_sha256"] = String)
@@ -106,6 +107,7 @@ function validate(cfg, kind)
     end
     get(cfg, "family", nothing) == String(kind) || throw(ArgumentError("Expected a $kind preset"))
     check_fields(cfg, fields, "config")
+    LOBABMSimulator.scheduler_settings(get(cfg, "scheduler", Dict()), cfg["seed"])
     cfg["initial_time"] == 1 || throw(ArgumentError("initial_time must be 1"))
     for k in ("levels", "end_time", "fundamental_price", "init_size")
         cfg[k] > 0 || throw(ArgumentError("$k must be positive"))
@@ -167,6 +169,26 @@ function network_preset(setting)
     return joinpath(PRESETS, "net_$setting.toml")
 end
 
+# Julia's TOML parser returns Int128 for long decimal literals even when
+# they fit Int. Normalize these only at the file boundary, before validation.
+function read_settings(path)
+    cfg = TOML.parsefile(path)
+    function native!(table, key)
+        value = get(table, key, nothing)
+        if value isa Int128 && typemin(Int) <= value <= typemax(Int)
+            table[key] = Int(value)
+        end
+    end
+    native!(cfg, "seed")
+    scheduler = get(cfg, "scheduler", nothing)
+    if scheduler isa Dict
+        native!(scheduler, "tie_seed")
+        ranks = get(scheduler, "agent_priority", nothing)
+        ranks isa Dict && foreach(key -> native!(ranks, key), keys(ranks))
+    end
+    return cfg
+end
+
 """Read a complete preset, then apply only options actually present on the command line."""
 function resolve(kind, argv=String[])
     args = arguments(kind, argv)
@@ -185,7 +207,7 @@ function resolve(kind, argv=String[])
     saved = basename(source) == "config.toml" &&
         any(name -> isfile(joinpath(dirname(source), name)), ("metadata.toml", "groups.toml"))
     metadata = strict || saved ? saved_metadata(source) : nothing
-    cfg = TOML.parsefile(source)
+    cfg = read_settings(source)
     validate(cfg, kind)
     replay = strict ? replay_inputs(dirname(source), dir, cfg, metadata) : nothing
     if kind == :net

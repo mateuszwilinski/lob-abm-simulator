@@ -71,7 +71,7 @@ end
 Activate an agent, trade or cancel an existing trade and send a new message.
 """
 function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
-                 params::Dict, simulation::Dict, msg::Dict)
+                 params::Dict, simulation::Dict, msg::Dict, calendar::Bool=false)
     # initialise new messages
     msgs = Vector{Dict}()
     
@@ -88,7 +88,7 @@ function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
         order_size = available_budget(agent.budget, side, book, expected_size, Inf)
         if order_size >= 1
             msg["is_bid"] = side
-            append!(msgs, msgs_to_neigbors(agent, msg))
+            append!(msgs, msgs_to_neigbors(agent, msg, calendar))
             order = MarketOrder(order_size, side, id, agent.id, book.symbol)
             matching_msgs = pass_order!(book, order, agents, simulation, params)
             update_budget!(agent.budget, order, matching_msgs)
@@ -112,7 +112,7 @@ function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
         order_size = available_budget(agent.budget, side, book, expected_size, price)
         if order_size >= 1
             msg["is_bid"] = side
-            append!(msgs, msgs_to_neigbors(agent, msg))
+            append!(msgs, msgs_to_neigbors(agent, msg, calendar))
             order = LimitOrder(price, order_size, side, id, agent.id, book.symbol)
             matching_msgs = pass_order!(book, order, agents, simulation, params)
             update_budget!(agent.budget, order, matching_msgs)
@@ -141,7 +141,7 @@ end
 
 Send messages to neighbors of the agent, propagating his actions.
 """
-function msgs_to_neigbors(agent::NetTrader, msg::Dict)
+function msgs_to_neigbors(agent::NetTrader, msg::Dict, calendar::Bool=false)
     msgs = Vector{Dict}()
     if msg["action"] in ["MARKET_ORDER", "LIMIT_ORDER"]
         for (i, w) in agent.neighbors
@@ -151,7 +151,8 @@ function msgs_to_neigbors(agent::NetTrader, msg::Dict)
                 response["recipient"] = i
                 response["activation_time"] += activation_time_diff
                 response["info"] = agent.id
-                response["activation_priority"] = rand(2:2000000000000)
+                # The calendar breaks ties at dispatch. Legacy callers sample here.
+                response["activation_priority"] = calendar ? 2 : rand(2:2000000000000)
                 push!(msgs, response)
             end
         end

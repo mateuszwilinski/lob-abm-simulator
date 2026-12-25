@@ -40,9 +40,12 @@ end
             cfg = copy(active)
             cfg["save_events"] = cfg["snapshots"] = true
             budgets = Budget[]
+            tie_seeds = Int[]
             runs = map((17, 18, 17)) do seed
                 cfg["seed"] = seed
                 state = Experiments.setup(cfg)
+                @test state.params["seed"] == seed && !haskey(state.params, "scheduler")
+                push!(tie_seeds, Experiments.scheduler_metadata(cfg)["tie_seed"])
                 budget = state.agents[1].budget
                 @test all(a -> a.budget === budget, values(state.agents))
                 @test all(previous -> previous !== budget, budgets)
@@ -52,6 +55,7 @@ end
             end
             @test !isequal(runs[1]["mid_price"], runs[2]["mid_price"])
             @test isequal(runs[1], runs[3])
+            @test tie_seeds[1] == tie_seeds[3] != tie_seeds[2]
         end
 
         simple = Experiments.resolve(:simple, common).config

@@ -27,6 +27,15 @@ these fields to `Float64`, `UInt64` or `Int32` are unsupported.
 Both queues are used in place, including preloaded messages.
 The agents, book and queue are mutated. Use fresh instances for independent runs.
 
+An `EventCalendar` delivers priority-zero replies in emission order, then
+chooses the lowest recipient type rank and the lowest decision priority.
+Set `params["scheduler"]` to a dictionary with optional `"agent_priority"`
+(type name to native integer rank, default zero), `"tie_break"` (`"random"`
+or `"fifo"`) and `"tie_seed"` (nonnegative native integer). Random ties
+use a dedicated Xoshiro seeded from the explicit tie seed or the simulation
+seed (default 0) XOR 0x5343484544554c45. A legacy queue uses its own tie
+order and does not accept a scheduler table.
+
 The parameter dictionary supplies `"initial_time"`, `"end_time"`, `"first_id"`
 (the initial order ID counter), `"fundamental_dynamics"` and `"save_events"`.
 The counter starts at or above the highest accepted ID, or zero for an
@@ -49,7 +58,8 @@ end
 # The private observer is specialized away for ordinary runs. Only completed
 # actions count as processed, including those returning no new messages.
 # :cutoff observes the first future message without removing it.
-function _run_simulation(agents, book, messages, params, observer)
+# Optional selection diagnostics run after removal, before the handler.
+function _run_simulation(agents, book, messages, params, observer, selection=nothing)
     start = get(params, "initial_time", nothing)
     stop = get(params, "end_time", nothing)
     start isa Int && stop isa Int && 1 <= start <= stop ||
@@ -58,6 +68,8 @@ function _run_simulation(agents, book, messages, params, observer)
     counter = get(params, "first_id", nothing)
     counter isa Int && counter >= book.highest_id ||
         throw(ArgumentError("first_id must be an Int covering all accepted IDs (>= $(book.highest_id))"))
+
+    policy = _scheduler(messages, agents, params)
 
     # initiate simulation state dictionary
     simulation = Dict()
@@ -86,15 +98,14 @@ function _run_simulation(agents, book, messages, params, observer)
     # Replies can take precedence over a waiting decision, even at the horizon.
     while !isempty(messages)
         head = _head(messages)
-        msg = first(head)
         time = first(last(head))
         if time > stop
-            observer === nothing || observer(:cutoff, msg, 0, length(messages))
+            observer === nothing || observer(:cutoff, first(head), 0, length(messages))
             break
         elseif time < simulation["current_time"]
             error("Message activation time is in the past.")
         end
-        _remove_head!(messages)
+        msg = _take!(messages, policy, selection)
         if time > simulation["current_time"]
             fill_mid_price!(simulation, time - 1, book)
             simulation["current_time"] = time
@@ -102,7 +113,11 @@ function _run_simulation(agents, book, messages, params, observer)
 
         # activate agent according to the priority message
         agent = agents[msg["recipient"]]
-        new_msgs = action!(agent, book, agents, params, simulation, msg)
+        new_msgs = if agent isa NetTrader && messages isa EventCalendar
+            action!(agent, book, agents, params, simulation, msg, true)
+        else
+            action!(agent, book, agents, params, simulation, msg)
+        end
         add_new_msgs!(messages, new_msgs)
         observer === nothing || observer(:processed, msg, length(new_msgs), length(messages))
     end
