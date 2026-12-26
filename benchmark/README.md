@@ -1,5 +1,8 @@
 # Desktop measurements
 
+See [exchange settlement](SETTLEMENT.md) for the live accounting checks,
+fixed-flow replay, operation benchmarks and historical funding comparisons.
+
 Run from the repository root with the committed manifest and Julia 1.12.4. Use
 one Julia thread and one case at a time. Every invocation requires a new output
 directory. Start with small pilots.

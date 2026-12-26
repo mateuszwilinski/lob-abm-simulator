@@ -429,6 +429,35 @@
         @test balances(f,1) == (7,typemax(Int),1,0,0,0)
     end
 
+    @testset "Shortcut still checks share capacity and preserves the original claim" begin
+        # The limit would cover both asks, but an unrestricted seller can
+        # import more shares than a constrained buyer can represent.
+        f = venue((typemax(Int)-1,210.),nothing)
+        for id in 1:2
+            send(f,request(id,2,false,1,100.))
+        end
+        bid = request(3,1,true,2,105.)
+        rejects(f,bid,OverflowError) do
+            send(f,bid)
+        end
+        @test only(send(f,request(3,1,true,1,105.)))["order_id"] == 1
+        @test balances(f,1) == (110,typemax(Int),0,0,0,0)
+
+        # A run can enter a previously bound book. Entry neither spends a
+        # credit held by the direct caller nor fabricates new reserves.
+        g = venue((0,0.),(0,100.))
+        seed_order!(g.book,request(1,1,false,2,100.),g.agents)
+        reply = only(send(g,request(2,2,true,1)))
+        params = merge(g.params,Dict("initial_time"=>1,"end_time"=>1,"first_id"=>2))
+        before = capture(g,nothing)
+        run_simulation(g.agents,g.book,EventCalendar(),params)
+        after = capture(g,nothing)
+        @test isequal(before.state,after.state) && all(x===y for (x,y) in zip(before.refs,after.refs))
+        @test balances(g,1) == (0,0,0,1,100,0)
+        settle(g,reply)
+        @test balances(g,1) == (100,0,0,1,0,0)
+    end
+
     @testset "Passive sale at the terminal timestamp" begin
         # A buyer pays the seller, who can then spend the proceeds at T.
         # Distinct decision priorities remove any dependence on legacy ties.

@@ -1,5 +1,10 @@
 # Exact funding quotes, stage 1.4b-I
 
+> **Archive.** Run the commands on this page in a clean extraction of
+> `2b45c1a82af8e0c10bbbf82d56d2a4fb645c0b90` (1.4b-I). They use the
+> historical Float64 funding path. The current exchange uses exact accounts.
+> See [settlement checks and extraction instructions](SETTLEMENT.md).
+
 **Live behaviour is unchanged.** NetTrader still calls the historical
 `available_budget` and uses its original pooled Float64 settlement.
 The new internal functions quote a maximum. They never reserve, submit,
