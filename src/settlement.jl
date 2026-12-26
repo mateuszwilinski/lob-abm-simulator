@@ -41,10 +41,11 @@ end
 
 # The registry is caller-owned. Remember the original owner independently,
 # so replacing it, even with an agent sharing its order map, cannot redirect funds.
-function check_binding(::Nothing, agent, id)
-    agent isa NetTrader && throw(ArgumentError("Unregistered constrained owner $id"))
-end
-function check_binding(l::Ledger, agent, id)
+@inline function check_binding(l, agent, id)
+    if l === nothing
+        agent isa NetTrader && throw(ArgumentError("Unregistered constrained owner $id"))
+        return
+    end
     get(l.owners, id, nothing) === agent || throw(ArgumentError("Changed owner for $id"))
     if agent isa NetTrader
         agent.budget.account === l.accounts[id] || throw(ArgumentError("Changed budget for $id"))

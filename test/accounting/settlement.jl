@@ -277,6 +277,22 @@
         @test L.pending_credits(f.book) == 0 && L.pending_credits(other.book) == 2
     end
 
+    @testset "Wide claims compare by value but settle by identity" begin
+        function promoted_claim()
+            state = venue((1,0.),(0,1.); tick=0.0)
+            send(state,request(1,1,false,1,nextfloat(0.)))
+            return state, only(send(state,request(2,2,true,1)))
+        end
+        left,u = promoted_claim()
+        right,v = promoted_claim()
+        @test isequal(final_state(left),final_state(right))
+        @test_throws ArgumentError settle(left,v)
+        settle(left,u)
+        @test !isequal(final_state(left),final_state(right))
+        settle(right,v)
+        @test isequal(final_state(left),final_state(right))
+    end
+
     @testset "Release follows validation and live size" for bid in (false,true)
         f = venue((5,500.),(5,500.))
         first = request(1,1,bid,5,100.)
