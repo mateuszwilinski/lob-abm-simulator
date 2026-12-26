@@ -14,7 +14,11 @@ end
 
 function final_state(state)
     book = state.book
+    accounts = book.ledger === nothing ? nothing :
+        Dict(id => account_state(book, id) for id in keys(book.ledger.accounts))
+    credits = book.ledger === nothing ? nothing :
+        sort!(collect(values(book.ledger.pending)); by=c -> (c.time,c.recipient,c.order_id,c.remainder))
     return (book.symbol, book.tick_size, book.best_bid, book.best_ask,
              side_state(book.bids, true), side_state(book.asks, false),
-             Dict(id => agent_state(a) for (id, a) in state.agents))
+             Dict(id => agent_state(a) for (id, a) in state.agents), accounts, credits)
 end

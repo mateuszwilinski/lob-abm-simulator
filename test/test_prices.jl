@@ -97,11 +97,14 @@
         params = Dict{String,Any}("save_events"=>false, "seed"=>17, "fundamental_dynamics"=>[100.006])
         sim = Dict("current_time"=>1, "last_id"=>0)
         msg = Dict{String,Any}("action"=>"LIMIT_ORDER", "is_bid"=>true, "info"=>2)
-        @test LOB.available_budget(budget, true, b, 10, 100.006) == 10
-        @test LOB.available_budget(budget, true, b, 10, 100.01) == 9
+        @test 10 * (100006//1000) == 100006//100 # raw proposal would fund ten
+        ctx = LOB.money_context(b.tick_size, [budget.money])
+        c = LOB.cash_amount(ctx, budget.money)
+        @test_throws ArgumentError LOB.affordable_size(ctx, c, 0, true, 10, b, 100.006)
+        @test LOB.affordable_size(ctx, c, 0, true, 10, b, 100.01) == 9
         LOB.action!(a, b, agents, params, sim, msg)
         @test a.orders[1].price == 100.01 && get_size(a.orders[1]) == 9
-        @test budget.money == 1000.06 - 9 * 100.01
+        @test account_state(b, 1).free_cash == 9997//100 && budget.money == 99.97
         LOB.action!(a, b, agents, params, sim, msg)
         @test sim["last_id"] == 2 && b.highest_id == 1
         params["fundamental_dynamics"][1] = 0.004
