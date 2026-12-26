@@ -19,6 +19,8 @@ include("orders.jl")
 include("books.jl")
 include("market_state.jl")
 include("agents/budget.jl")
+include("money.jl")
+include("funding.jl")
 include("agents.jl")  # Includes each agent's strategy after its type definition.
 include("model_rng.jl")
 include("saving_data.jl")

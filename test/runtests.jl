@@ -33,4 +33,5 @@ using .SimpleABM: Experiments
     include("accounting/reference.jl")
     include("accounting/fixtures.jl")
     include("accounting/production.jl")
+    include("accounting/exact_funding.jl")
 end
