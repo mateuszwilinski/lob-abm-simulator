@@ -1,11 +1,5 @@
 using DataStructures: heapify!, heappop!, heappush!
 
-"""Reusable private workspace for a single caller. No state persists across quotes."""
-struct FundingScratch
-    prices::Vector{Float64}
-    FundingScratch() = new(Float64[])
-end
-
 function check_funds(ctx::DecimalContext, cash::DecimalCash, tick)
     ctx.tick == tick && ctx.scale == cash.scale ||
         throw(ArgumentError("Book tick or cash scale differs from context"))
@@ -40,7 +34,7 @@ Use exact free cash, native Int quantities, and either a canonical limit key
 or nothing for a market order. Market buys need quoted depth. Sales require
 inventory even for self-fills and may expire without bids. All offers are
 priced before any prospective passive credit. This internal calculation
-is separate from the historical NetTrader debit and refund path.
+is shared by direct submissions and constrained strategies.
 """
 function affordable_size(ctx, cash, shares, buy::Bool, demand, book::Book{Float64},
                          limit::Union{Nothing,Float64}=nothing,
@@ -52,6 +46,11 @@ function affordable_size(ctx, cash, shares, buy::Bool, demand, book::Book{Float6
     buy || return min(shares,demand)
     left = demand
     price = book.best_ask
+    # A fully funded limit covers every cheaper execution and any remainder.
+    # Otherwise price improvement may still finance more than cash ÷ limit.
+    if quoted !== nothing && price < limit && fundable(cash, quoted, demand) == demand
+        return demand
+    end
     prices = nothing
     while !isnan(price) && (limit === nothing || price <= limit)
         p = price == limit ? quoted : unit_price(ctx,price)

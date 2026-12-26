@@ -7,6 +7,7 @@ A stale or substituted handle is an invalid direct request.
 function cancel_order!(order::Order, book::Book, agent::Agent, simulation::Dict, parameters::Dict)
     live, level = live_order(book, order, agent)
     check_recording(simulation, parameters)
+    book.ledger === nothing || change_reserve!(book.ledger, live, get_size(live), false)
     book.seeding = false
     side = live.is_bid ? book.bids : book.asks
     delete!(level, live)
@@ -55,6 +56,7 @@ function modify_order!(order::Order, new_size, book::Book, agent::Agent,
     new_size isa Int && 0 < new_size < get_size(live) ||
         throw(ArgumentError("New size must be a positive Int below the live size"))
     check_recording(simulation, parameters)
+    book.ledger === nothing || change_reserve!(book.ledger, live, get_size(live) - new_size, false)
     book.seeding = false
     delete!(level, live)
     push!(level, live)

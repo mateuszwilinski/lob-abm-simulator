@@ -66,3 +66,18 @@ function add_new_msgs!(messages, new_msgs::Vector{Dict})
         _schedule!(messages, msg)
     end
 end
+
+
+enqueue_replies!(q, replies, ledger) = add_new_msgs!(q, replies)
+
+# A typed legacy queue can convert a dictionary key on insertion. Transfer
+# the claim exactly once to the converted dictionary that will be dequeued.
+function enqueue_replies!(q::PriorityQueue{K}, replies, ledger::Ledger) where K
+    for msg in replies
+        stored = convert(K, msg)
+        _schedule!(q, stored)
+        if stored !== msg && haskey(ledger.pending, msg)
+            ledger.pending[stored] = pop!(ledger.pending, msg)
+        end
+    end
+end

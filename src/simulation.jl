@@ -131,7 +131,7 @@ function _run_simulation(agents, book, messages, params, observer, selection=not
         else
             action!(agent, book, agents, params, simulation, msg, streams[id], inputs)
         end
-        add_new_msgs!(messages, new_msgs)
+        enqueue_replies!(messages, new_msgs, book.ledger)
         observer === nothing || observer(:processed, msg, length(new_msgs), length(messages))
     end
     fill_mid_price!(simulation, stop, book)

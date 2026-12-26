@@ -79,7 +79,7 @@ struct NetTrader{T <: Integer, F <: Real} <: Agent
     sigma::F
     size::T
     size_sigma::F
-    budget::Budget
+    budget::Budget{Int,F}
 end
 
 include("agents/net_trader.jl")

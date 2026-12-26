@@ -25,6 +25,7 @@ mutable struct Book{T <: Real}
     # Raw constructors can alias an unrelated live quantity. Membership
     # by Ref identity stores neither order IDs nor a second owner record.
     live_sizes::Base.IdSet{Base.RefValue{Int}}
+    ledger::Union{Nothing,BookLedger}
 
     function Book(symbol::String, tick_size::Float64; id_policy=:general)
         check_tick(tick_size)
@@ -35,7 +36,7 @@ mutable struct Book{T <: Real}
             Dict{Float64, OrderedSet{LimitOrder}}(),
             NaN, NaN, symbol, tick_size, true,
             nothing, nothing, id_policy === :general ? Set{Int}() : nothing, 0,
-            Base.IdSet{Base.RefValue{Int}}(),
+            Base.IdSet{Base.RefValue{Int}}(), nothing,
         )
     end
 end
