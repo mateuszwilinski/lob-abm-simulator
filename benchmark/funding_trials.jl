@@ -1,4 +1,7 @@
 struct Historical end
+struct FreshScratch{C}
+    ctx::C
+end
 cashof(::Historical,r) = Budget(r.shares,r.cash)
 
 struct Trial{M}
@@ -10,6 +13,7 @@ struct Trial{M}
     limit::Union{Nothing,Float64}
 end
 trial(ctx,r,b) = Trial(cashof(ctx,r),r.shares,r.buy,r.demand,b,r.limit)
+evaluate(c::FreshScratch,x::Trial,scratch) = evaluate(c.ctx,x,L.FundingScratch())
 evaluate(::Historical,x::Trial,scratch) =
     L.available_budget(x.cash,x.buy,x.book,x.demand,something(x.limit,Inf))
 evaluate(ctx,x::Trial,scratch) =
@@ -150,6 +154,11 @@ function synthetic_trial(dir,mode,name,ctx,book,r)
         demand=r.demand,expected,historical=jobs[end].baseline[1],w...,wide=any(l->L.iswide(L.unit_price(ctx,l[1])),r.lots),
         scratch_length=length(scratch.prices),growth_bytes=growth.bytes,
         empty_scratch_bytes=Base.summarysize(L.FundingScratch()),used_scratch_bytes=Base.summarysize(scratch)))
+    # Charge both scratch creation and growth on a second series of deep calls.
+    if w.scan
+        fresh = book_job("fresh",ctx,[r],[book],[expected],reps)
+        jobs = (jobs...,merge(fresh,(ctx=FreshScratch(ctx),)))
+    end
     batches(dir,name,jobs,mode)
 end
 

@@ -44,10 +44,11 @@ end
 function decimal_parts(x)
     check_cash(x)
     iszero(x) && return (Int128(0), 0)
-    mantissa, exponent = split(string(x) * "e0", 'e'; limit=3)[1:2]
-    whole, fraction = split(mantissa, '.')
+    parts = split(string(x), 'e')
+    exponent = length(parts) == 1 ? 0 : parse(Int, parts[2])
+    whole, fraction = split(parts[1], '.')
     coefficient = parse(Int128, whole * fraction)
-    places = length(fraction) - parse(Int, exponent)
+    places = length(fraction) - exponent
     while coefficient % 10 == 0
         coefficient ÷= 10
         places -= 1
@@ -114,7 +115,7 @@ function unit_price(c::DecimalContext, price::Float64)
     round_to_tick(price, c.tick) == price || throw(ArgumentError("Off-grid price $price"))
     n = round(price / c.tick)
     1 <= n < 2.0^53 || throw(ArgumentError("Ambiguous tick coordinate"))
-    return DecimalCash(Base.checked_mul(Int128(n), c.step), c.scale)
+    return DecimalCash(Base.checked_mul(Int128(Int(n)), c.step), c.scale)
 end
 function unit_price(c::BinaryContext, price::Float64)
     price > 0 || throw(ArgumentError("Expected positive price"))
@@ -163,10 +164,12 @@ end
 valid_quantity(q) = q isa Int && q >= 0 || throw(ArgumentError("Expected nonnegative Int quantity"))
 function money_cost(p::DecimalCash, q)
     valid_quantity(q)
+    p.units > 0 || throw(ArgumentError("Expected positive price"))
     return DecimalCash(Base.checked_mul(p.units, Int128(q)), p.scale)
 end
 function money_cost(p::BinaryCash, q)
     valid_quantity(q)
+    (iswide(p) ? wide_units(p) > 0 : p.units > 0) || throw(ArgumentError("Expected positive price"))
     if !iswide(p)
         cost, overflow = Base.mul_with_overflow(p.units, Int128(q))
         overflow || return BinaryCash(cost)

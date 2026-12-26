@@ -22,6 +22,8 @@
                 (0.01, 400.20, 80.04, 5, 0), (0.01, 450.45, 90.09, 5, 0),
                 (0.01, 0.30, 0.10, 3, 0), (0.05, 0.33, 0.10, 3, 3//100),
                 (0.001, 0.0035, 0.001, 3, 1//2000),
+                (0.05, 100.08, 100.05, 1, 3//100),
+                (0.001, 100.0035, 100.003, 1, 1//2000),
                 (0.0, 0.30, 0.10, 2, Q(0.30) - 2 * Q(0.10)),
                 (0.0, 450.45, 90.09, 4, Q(450.45) - 4 * Q(90.09)))
             ctx = L.money_context(tick, [cash])
@@ -82,6 +84,8 @@
         @test_throws OverflowError L.money_context(1e-39, [1.0])
         @test_throws OverflowError L.money_context(0.01, [1e38])
         shared = L.money_context(0.05, [0.03, 1.0005])
+        thirds = L.money_context(1/3, [1.0])
+        @test value(L.unit_price(thirds, 1.0)) == 9999999999999999//10000000000000000
         @test value(L.money_add(L.cash_amount(shared, 0.03), L.cash_amount(shared, 1.0005))) == 10305//10000
         @test_throws ArgumentError L.cash_amount(shared, 0.00001)
         huge = L.money_context(1e20, [1e38])
@@ -96,6 +100,7 @@
         @test value(L.money_cost(p, 0)) == L.fundable(c, p, 0) == 0
         for tick in (0.0, 0.01)
             ctx = L.money_context(tick, [1.0])
+            @test_throws ArgumentError L.money_cost(L.cash_amount(ctx, 0.0), 1)
             for x in (-1.0, NaN, Inf, -Inf)
                 @test_throws ArgumentError L.money_context(x, [1.0])
                 @test_throws ArgumentError L.money_context(tick, [x])

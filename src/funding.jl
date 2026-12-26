@@ -1,4 +1,4 @@
-using DataStructures: heapify!, heappop!
+using DataStructures: heapify!, heappop!, heappush!
 
 """Reusable private workspace for a single caller. No state persists across quotes."""
 struct FundingScratch
@@ -17,10 +17,17 @@ check_funds(ctx, cash, tick) = throw(ArgumentError("Incompatible cash or monetar
 # Read the cached best first. Only if the request exhausts that level
 # build a scratch heap from the remaining eligible prices. Rebuild on every
 # such sweep, even after a failure or when the caller switches books.
-function deeper_prices(book, best, limit, scratch)
+function deeper_prices(book, best, limit, left, scratch)
     prices = scratch === nothing ? Float64[] : empty!(scratch.prices)
     for p in keys(book.asks)
-        p > best && (limit === nothing || p <= limit) && push!(prices,p)
+        p > best && (limit === nothing || p <= limit) || continue
+        # Each live level contains at least one unit. No fill can reach
+        # beyond the cheapest `left` levels. Evict the most expensive one.
+        if length(prices) == left
+            p < first(prices) || continue
+            heappop!(prices, Base.Order.Reverse)
+        end
+        heappush!(prices, p, Base.Order.Reverse)
     end
     return heapify!(prices)
 end
@@ -57,7 +64,7 @@ function affordable_size(ctx, cash, shares, buy::Bool, demand, book::Book{Float6
         end
         (price == limit || length(book.asks) == 1) && break
         if prices === nothing
-            prices = deeper_prices(book,price,limit,scratch)
+            prices = deeper_prices(book,price,limit,left,scratch)
         end
         isempty(prices) && break
         price = heappop!(prices)
