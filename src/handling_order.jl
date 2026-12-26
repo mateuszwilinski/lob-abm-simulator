@@ -20,7 +20,8 @@ fund_order!(book, order, agents, sim, params) =
 function submit_order!(book, order, agents, sim, params, resize)
     check_recording(sim, params; submission=true)
     binding = check_new_order!(book, order, agents)
-    ledger = binding === nothing ? book.ledger : binding.ledger
+    # An unpublished first binding can otherwise widen the hot path to abstract Ledger.
+    ledger = (binding === nothing ? book.ledger : binding.ledger)::Union{Nothing,BookLedger}
     if ledger !== nothing
         qty = funded_quantity(ledger, book, order)
         if qty < get_size(order)

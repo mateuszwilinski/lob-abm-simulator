@@ -210,6 +210,7 @@ end
 
 function settle_credit!(l::Ledger, book, agent, msg)
     id = agent.id
+    id isa Int || throw(ArgumentError("Expected registered Int owner ID"))
     get(book.registry, id, nothing) === agent || throw(ArgumentError("Wrong settlement owner"))
     check_binding(l, agent, id)
     key = ClaimKey(msg)
