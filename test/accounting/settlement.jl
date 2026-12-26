@@ -54,7 +54,7 @@
         live = [(id, owner(a)) for (id,a) in agents]
         ledger = if !isnothing(book.ledger)
             ([balances(f, id) for id in keys(agents)], L.pending_credits(book),
-             [(objectid(k), copy(k), v) for (k,v) in book.ledger.pending])
+             [(objectid(k.message), copy(k.message), v) for (k,v) in book.ledger.pending])
         end
         state = (book.seeding, book.best_bid, book.best_ask, side(book.bids), side(book.asks),
                  collect(book.live_sizes), book.highest_id, deepcopy(book.accepted_ids), live, ledger,
@@ -240,6 +240,7 @@
         @test f.book !== other.book && f.agents[1].budget !== other.agents[1].budget
         @test credits == foreign && all(x !== y for (x,y) in zip(credits,foreign))
         a,b = credits
+        @test_throws ArgumentError settle_update!(Book("ABC",0.01),f.agents[1],a)
         @test isempty(f.agents[1].orders) && L.pending_credits(f.book) == 2
         @test balances(f,1) == (0,shared ? 2 : 0,0,0,200,0)
         @test [c["order_size"] for c in credits] == [1,0]

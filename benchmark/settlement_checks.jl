@@ -257,7 +257,7 @@ function reconcile!(dir,a,run)
         "peak_pending"=>a.peak,"full_checks"=>a.checks,"wide_states"=>a.wide,
         "scratch_growths"=>a.growth,"scratch_capacity"=>a.scratch,
         "scratch_bytes"=>Base.summarysize(st.book.ledger.scratch),
-        "reserve_conversions"=>posted_bids+removed_bids,"credit_conversions"=>passive_asks,
+        "reserve_conversions"=>posted_bids+removed_bids,"cash_credits"=>passive_asks,"credit_conversions"=>0,
         "fill_conversions"=>length(credits),"opportunities"=>count(p->p.opportunity,rows),
         "early"=>count(p->p.early,rows))
     for skip in (true,false)

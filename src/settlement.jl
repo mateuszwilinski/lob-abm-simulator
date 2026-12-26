@@ -28,7 +28,7 @@ function build_ledger(ctx, zero::M, agents, budgets) where M
         end
     end
     accounts = Dict(id => distinct[a.budget] for (id,a) in agents if a isa NetTrader)
-    return Ledger(ctx, accounts, copy(agents), IdDict{Dict,PassiveCredit}(),
+    return Ledger(ctx, accounts, copy(agents), Dict{ClaimKey,PassiveCredit{M}}(),
                   FundingScratch(), closed, money, shares)
 end
 
@@ -185,8 +185,8 @@ function post_fill!(l::Ledger, order, passive, qty, msg, time)
             resting.reserved_shares = Base.checked_sub(resting.reserved_shares, qty)
             resting.pending_cash = money_add(resting.pending_cash, cost)
         end
-        l.pending[msg] = PassiveCredit(passive.agent, passive.id, get_size(passive),
-                                       time, passive.is_bid, passive.price, qty)
+        l.pending[ClaimKey(msg)] = PassiveCredit(passive.agent, passive.id, get_size(passive),
+                                       time, passive.is_bid, passive.price, qty, cost)
     end
     return
 end
@@ -201,7 +201,10 @@ to the scheduler instead. Never mutate an outstanding message.
 """
 function settle_update!(book::Book, agent::Agent, msg::Dict)
     l = book.ledger
-    l === nothing && return nothing
+    if l === nothing
+        agent isa NetTrader && throw(ArgumentError("Unbound settlement account"))
+        return nothing
+    end
     settle_credit!(l, book, agent, msg)
 end
 
@@ -209,12 +212,12 @@ function settle_credit!(l::Ledger, book, agent, msg)
     id = agent.id
     get(book.registry, id, nothing) === agent || throw(ArgumentError("Wrong settlement owner"))
     check_binding(l, agent, id)
-    credit = get(l.pending, msg, nothing)
-    if credit === nothing
+    key = ClaimKey(msg)
+    c = get(l.pending, key, nothing)
+    if c === nothing
         agent isa NetTrader && throw(ArgumentError("Unknown or already settled credit"))
         return nothing
     end
-    c = credit
     length(msg) == 10 && c.recipient === id && get(msg,"recipient",nothing) === id &&
         get(msg,"book",nothing) === book.symbol && get(msg,"action",nothing) === "UPDATE_ORDER" &&
         get(msg,"activation_time",nothing) === c.time && get(msg,"activation_priority",nothing) === 0 &&
@@ -226,10 +229,9 @@ function settle_credit!(l::Ledger, book, agent, msg)
         a.pending_shares = Base.checked_sub(a.pending_shares, c.size)
         a.free_shares = Base.checked_add(a.free_shares, c.size)
     else
-        amount = money_cost(unit_price(l.context, c.price), c.size)
-        a.pending_cash = money_sub(a.pending_cash, amount)
-        a.free_cash = money_add(a.free_cash, amount)
+        a.pending_cash = money_sub(a.pending_cash, c.amount)
+        a.free_cash = money_add(a.free_cash, c.amount)
     end
-    delete!(l.pending, msg)
+    delete!(l.pending, key)
     return nothing
 end

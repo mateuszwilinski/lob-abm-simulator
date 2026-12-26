@@ -139,14 +139,14 @@ function check_new_order!(book, o, agents)
     agent = get(agents, o.agent, nothing)
     isnothing(agent) && throw(ArgumentError("Unknown order owner $(o.agent)"))
     if isnothing(book.registry)
-        return agent, prepare_empty(book, agents)
+        return prepare_empty(book, agents)
     else
         book.registry === agents || throw(ArgumentError("Different owner registry"))
         agent.id === o.agent && get(book.owners, o.agent, nothing) === agent.orders ||
             error("Corrupt owner binding for $(o.agent)")
     end
     check_binding(book.ledger, agent, o.agent)
-    return agent, nothing
+    return nothing
 end
 
 function register_id!(book, id)

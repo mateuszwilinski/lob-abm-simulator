@@ -19,7 +19,7 @@ fund_order!(book, order, agents, sim, params) =
 
 function submit_order!(book, order, agents, sim, params, resize)
     check_recording(sim, params; submission=true)
-    owner, binding = check_new_order!(book, order, agents)
+    binding = check_new_order!(book, order, agents)
     ledger = binding === nothing ? book.ledger : binding.ledger
     if ledger !== nothing
         qty = funded_quantity(ledger, book, order)
@@ -42,7 +42,7 @@ function submit_order!(book, order, agents, sim, params, resize)
         if ledger !== nothing && order isa LimitOrder
             change_reserve!(ledger, order, get_size(order), true)
         end
-        remaining_order!(order, owner, book)
+        remaining_order!(order, agents[order.agent], book)
     end
 
     # save order if requested
@@ -66,14 +66,14 @@ quotes stay current after each insertion. Seeding ends when trading starts.
 """
 function seed_order!(book::Book, order::Order, agents::Dict{Int,Agent}; update_quotes::Bool=true)
     order isa LimitOrder || throw(ArgumentError("Seed must be a limit order"))
-    owner, binding = check_new_order!(book, order, agents)
+    binding = check_new_order!(book, order, agents)
     book.seeding || throw(ArgumentError("Seeding is closed for this book"))
     (order.is_bid ? order.price >= book.best_ask : order.price <= book.best_bid) &&
         throw(ArgumentError("Locked or crossed initial book at seed $(order.id)"))
     opening_reserve!(binding === nothing ? book.ledger : binding.ledger, order)
     binding === nothing || publish_binding!(book, agents, binding)
     register_id!(book, order.id)
-    remaining_order!(order, owner, book)
+    remaining_order!(order, agents[order.agent], book)
 end
 
 # Internal insertion for a validated seed or accepted limit remainder.

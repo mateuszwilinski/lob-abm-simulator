@@ -40,7 +40,15 @@ function Base.setproperty!(b::Budget, key::Symbol, value)
 end
 
 # Store the immutable economic facts separately from the mutable notification.
-struct PassiveCredit
+# Use object identity even for identical fills, while storing credits inline
+# in a typed dictionary. Never hash the notification's mutable contents.
+struct ClaimKey
+    message::Dict
+end
+Base.isequal(x::ClaimKey, y::ClaimKey) = x.message === y.message
+Base.hash(k::ClaimKey, h::UInt) = hash(objectid(k.message), h)
+
+struct PassiveCredit{M}
     recipient::Int
     order_id::Int
     remainder::Int
@@ -48,6 +56,7 @@ struct PassiveCredit
     bid::Bool
     price::Float64
     size::Int
+    amount::M
 end
 
 struct FundingScratch
@@ -59,7 +68,7 @@ mutable struct Ledger{C,M}
     const context::C
     const accounts::Dict{Int,Account{M}}
     const owners::Dict{Int,Agent}
-    const pending::IdDict{Dict,PassiveCredit}
+    const pending::Dict{ClaimKey,PassiveCredit{M}}
     const scratch::FundingScratch
     const closed::Bool
     opening_cash::M

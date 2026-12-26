@@ -97,7 +97,7 @@
         params = Dict{String,Any}("save_events"=>false, "seed"=>17, "fundamental_dynamics"=>[100.006])
         sim = Dict("current_time"=>1, "last_id"=>0)
         msg = Dict{String,Any}("action"=>"LIMIT_ORDER", "is_bid"=>true, "info"=>2)
-        @test 10 * (100006//1000) == 100006//100 # raw proposal would fund ten
+        @test fld(100006//100, 100006//1000) == 10 # raw proposal would fund ten
         ctx = LOB.money_context(b.tick_size, [budget.money])
         c = LOB.cash_amount(ctx, budget.money)
         @test_throws ArgumentError LOB.affordable_size(ctx, c, 0, true, 10, b, 100.006)
