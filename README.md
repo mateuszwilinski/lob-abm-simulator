@@ -293,13 +293,69 @@ Direct cancellation and reduction require the registered owner and original
 live order. A reduction moves the order to the back of the queue. A partial
 execution keeps its priority. On a consistent book, invalid requests raise
 `ArgumentError` before changing the book or history. This guarantee starts
-at the engine call. Earlier strategy decisions, budget updates and allocated
+at the engine call. Earlier strategy decisions, random draws and allocated
 IDs stand. If a damaged queue or passive order is detected, stop the run.
 Earlier fills may already have executed. See the [matching checks](benchmark/MATCHING.md).
 
 Use a single depth in each snapshot buffer. To change depth, start fresh
 event and snapshot buffers. A requested depth that differs from the first
 snapshot in a nonempty buffer is rejected before the order changes the book.
+
+### Funding and passive settlement
+
+**Transitional opening convention for 1.4b-II.** The network builder still
+shares one mutable `Budget` across its group. Each distinct budget object
+binds to one account, even if several have identical starting values.
+Seeded and adopted orders add reserved resources to the assigned account
+once. Opening free balances stay unchanged. Include the extra commitments
+in initial wealth and count shared accounts once. Stage 1.4c will give
+each trader its own endowment and finance openings from it.
+
+The exchange constrains NetTraders. The other strategies and classification
+runs remain unrestricted. A NetTrader can downsize or skip an attempt.
+Direct `pass_order!` requires full funding and rejects an oversized request
+before trading. A buy uses free cash at passive prices in execution order,
+including self-fills. A limit remainder reserves its limit value. Market buys
+also require ask depth. A sale requires free shares and a market sale can
+expire without bids. A cancellation or size reduction releases just the
+removed commitment. A mixed trade accounts for each constrained side.
+
+The aggressor pays and receives assets immediately. The passive
+owner receives an outstanding credit for each fill. Return all genuine replies
+in order from a simulation handler. The scheduler delivers them at priority
+zero. Outside a simulation, handle the original dictionaries once before
+the next decision, as in [the executable example](examples/direct_settlement.jl).
+
+```julia
+replies = pass_order!(book, order, agents, sim, params)
+for msg in replies
+    settle_update!(book, agents[msg["recipient"]], msg)
+end
+@assert pending_credits(book) == 0
+```
+
+Leave pending messages untouched. A copied, altered or replayed reply
+cannot transfer assets. Only the scheduler can transfer a genuine reply to
+a converted key during typed legacy queue insertion. Avoid manually
+converting messages. An unrestricted notification has no financial effect.
+
+Use `Budget(shares::Int, money::Float64)` and fresh objects per run.
+`account_state(book, id)` returns free, reserved and pending cash as exact
+rationals and shares as integers, or `nothing` for an unbound or unrestricted
+owner. After binding, `budget.shares` and `budget.money` are read-only reports.
+The latter rounds to Float64 for display. Direct edits of internal fields,
+registries, queues, live sizes or accounts are unsupported.
+
+Positive ticks use checked Int128 units derived from the shortest decimal
+spellings of the tick and all starting balances. Zero tick preserves stored
+binary values exactly and widens to arbitrary precision when needed.
+The exchange checks closed-market totals, including seed commitments, at
+setup. This conservative bound can reject otherwise feasible individual
+endowments. Mixed books check incoming assets across the affected fills
+before commitment. Unrepresentable values can raise `OverflowError`.
+See [settlement diagnostics](benchmark/SETTLEMENT.md) for reproduction and
+historical comparisons. Reproduce earlier trajectories at their recorded
+revision, since sizing can change orders and subsequent cascades.
 
 ### Prices and initial liquidity
 

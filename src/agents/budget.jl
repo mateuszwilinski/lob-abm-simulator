@@ -1,116 +1,77 @@
+# One exact account per distinct Budget, even for the transitional pooled
+# network setup. Never project to floating point for a funding decision.
+mutable struct Account{M}
+    free_cash::M
+    free_shares::Int
+    reserved_cash::M
+    reserved_shares::Int
+    pending_cash::M
+    pending_shares::Int
+end
 
+"""
+    Budget(shares, money)
+
+Starting endowment of a NetTrader. A budget belongs to one book once bound.
+The read-only properties `shares` and `money` report available inventory and
+a Float64 projection of free cash. Use `account_state(book, id)` for exact
+balances. Changing the endowment is supported only before binding.
+"""
 mutable struct Budget{T <: Integer, F <: Real}
     shares::T
     money::F
+    account::Union{Nothing,Account{DecimalCash},Account{BinaryCash}}
+    Budget(shares::T, money::F) where {T <: Integer,F <: Real} = new{T,F}(shares,money,nothing)
 end
 
-"""
-    available_budget(budget, is_bid, book, size)
-
-Check available budget for an order of given size and price.
-"""
-function available_budget(budget::Budget{T,F}, is_bid::Bool, book::Book{F},
-                          size::T, price::F) where {T <: Integer, F <: Real}
-    if is_bid
-        available_money = budget.money
-        available_size = 0
-        # We compute how many shares can be bought with the available money.
-        for (ask_price, ask_orders) in book.asks
-            # First check if the order is crossing the spread
-            if ask_price > price
-                break
-            end
-            for order in ask_orders
-                available_money -= ask_price * order.size[]
-                # If we run out of money, return how many shares we can buy
-                if available_money < 0
-                    available_money += ask_price * order.size[]
-                    available_size += floor(Int64, available_money / ask_price)
-                    return min(size, available_size)
-                end
-                available_size += order.size[]
-                # If we already have enough shares, return expected size
-                if available_size >= size
-                    return size
-                end
-            end
-        end
-        # If we reach this point, it means that the order is not fully crossing the spread
-        # and we can use the remaining money to post at the limit price.
-        if available_money > 0
-            available_size += floor(Int64, available_money / price)
-        end
-        return min(size, available_size)
-    else
-        # For sell orders, we just check how many shares are available.
-        return min(size, budget.shares)
+function Base.getproperty(b::Budget, key::Symbol)
+    a = getfield(b, :account)
+    if a !== nothing
+        key === :money && return money_float(a.free_cash)
+        key === :shares && return a.free_shares
     end
+    return getfield(b, key)
 end
 
-"""
-    update_budget!(budget, order, matching)
-
-Update the budget after a market order is sent.
-"""
-function update_budget!(budget::Budget{T,F}, order::MarketOrder,
-                        matching::Vector{Dict}) where {T <: Integer, F <: Real}
-    if order.is_bid
-        for msg in matching
-            budget.money -= msg["exec_size"] * msg["exec_price"]
-            budget.shares += msg["exec_size"]
-        end
-    else
-        for msg in matching
-            budget.money += msg["exec_size"] * msg["exec_price"]
-            budget.shares -= msg["exec_size"]
-        end
-    end
+function Base.setproperty!(b::Budget, key::Symbol, value)
+    key in (:shares, :money) && b.account === nothing ||
+        throw(ArgumentError("Only unbound budget endowments can be edited"))
+    setfield!(b, key, convert(fieldtype(typeof(b),key), value))
 end
 
-"""
-    update_budget!(budget, order, matching)
+# Store the immutable economic facts separately from the mutable notification.
+# Use object identity even for identical fills, while storing credits inline
+# in a typed dictionary. Never hash the notification's mutable contents.
+struct ClaimKey
+    message::Dict
+end
+Base.isequal(x::ClaimKey, y::ClaimKey) = x.message === y.message
+Base.hash(k::ClaimKey, h::UInt) = hash(objectid(k.message), h)
 
-Update the budget after a limit order is sent.
-"""
-function update_budget!(budget::Budget{T,F}, order::LimitOrder,
-                        matching::Vector{Dict}) where {T <: Integer, F <: Real}
-    if order.is_bid
-        for msg in matching
-            budget.money -= msg["exec_size"] * msg["exec_price"]
-            budget.shares += msg["exec_size"]
-        end
-        budget.money -= order.size[] * order.price
-    else
-        for msg in matching
-            budget.money += msg["exec_size"] * msg["exec_price"]
-            budget.shares -= msg["exec_size"]
-        end
-        budget.shares -= order.size[]
-    end
+struct PassiveCredit{M}
+    recipient::Int
+    order_id::Int
+    remainder::Int
+    time::Int
+    bid::Bool
+    price::Float64
+    size::Int
+    amount::M
 end
 
-"""
-    update_budget!(budget, order, msg)
-
-Update the budget after a limit order was executed or cancelled.
-"""
-function update_budget!(budget::Budget{T,F}, order::LimitOrder) where {T <: Integer, F <: Real}
-    if order.is_bid
-        budget.money += order.size[] * order.price
-    else
-        budget.shares += order.size[]
-    end
+struct FundingScratch
+    prices::Vector{Float64}
+    FundingScratch() = new(Float64[])
 end
 
-"""
-    update_budget!(budget, msg)
-
-Update the budget after a limit order was executed.
-"""
-function update_budget!(budget::Budget{T,F}, msg::Dict) where {T <: Integer, F <: Real}
-    if msg["is_bid"]
-        budget.shares += msg["exec_size"]
-    else
-        budget.money += msg["exec_size"] * msg["exec_price"]
-    end
+mutable struct Ledger{C,M}
+    const context::C
+    const accounts::Dict{Int,Account{M}}
+    const owners::Dict{Int,Agent}
+    const pending::Dict{ClaimKey,PassiveCredit{M}}
+    const scratch::FundingScratch
+    const closed::Bool
+    opening_cash::M
+    opening_shares::Int
 end
+const BookLedger = Union{Ledger{DecimalContext,DecimalCash},Ledger{BinaryContext,BinaryCash}}

@@ -1,5 +1,10 @@
 # Small funding probes
 
+> **Archive.** Run the commands on this page in a clean extraction of
+> `2b45c1a82af8e0c10bbbf82d56d2a4fb645c0b90` (1.4b-I). They use the
+> historical Float64 funding path. The current exchange uses exact accounts.
+> See [settlement checks and extraction instructions](SETTLEMENT.md).
+
 Run from the repository root on Julia 1.12.4 with the pinned manifest.
 The argument must name a new directory. No graph files are needed.
 

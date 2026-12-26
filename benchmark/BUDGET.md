@@ -1,5 +1,10 @@
 # Accounting reference and historical budget diagnostics
 
+> **Archive.** Run the commands on this page in a clean extraction of
+> `2b45c1a82af8e0c10bbbf82d56d2a4fb645c0b90` (1.4b-I). They use the
+> historical Float64 funding path. The current exchange uses exact accounts.
+> See [settlement checks and extraction instructions](SETTLEMENT.md).
+
 These checks describe the reviewed 1.3d simulator. They add no simulation option.
 Run the package tests for the intended rules and the small, agreeing production
 fixture. Run the diagnostics separately to see discrepancies.

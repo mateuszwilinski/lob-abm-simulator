@@ -195,7 +195,7 @@ end
             @test get_size(agents[2].orders[2]) == 1
             @test sort(collect(keys(agents[3].orders))) == [3, 5]
             @test only(book.bids[100.5]) === agents[3].orders[5]
-            @test all(agents[i].budget.shares == 10 for i in 1:2) # seeds reserve nothing
+            @test all(agents[i].budget.shares == 10 for i in 1:2) # opening reserves are additional
             @test length(messages) == 7 # six renewals and the new expiry
             @test last(pending_head(messages)) == (5, 1)
             # Verify the boundary copy against the actual drain, including ties.

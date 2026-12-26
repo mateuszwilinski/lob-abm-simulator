@@ -3,11 +3,34 @@
 
 Submit a market or limit order constructed with its own quantity. Validate
 the request and recording settings before matching. Every accepted ID stays
-reserved even when the order never rests. Return updates in fill order.
+reserved even when the order never rests. A constrained direct request must
+be fully fundable. Return updates in fill order. A direct caller must deliver
+each genuine reply once via `settle_update!(book, agents[msg["recipient"]], msg)`.
+A simulation handler returns the replies to the scheduler instead.
 """
 function pass_order!(book::Book, order::Order, agents::Dict{Int64, Agent}, sim::Dict, params::Dict)
+    submit_order!(book, order, agents, sim, params, false)
+end
+
+# Strategy entry. No approval escapes the call. A suppressed attempt keeps
+# its allocated strategy ID gap but has no exchange side effects.
+fund_order!(book, order, agents, sim, params) =
+    submit_order!(book, order, agents, sim, params, true)
+
+function submit_order!(book, order, agents, sim, params, resize)
     check_recording(sim, params; submission=true)
-    owner = check_new_order!(book, order, agents)
+    binding = check_new_order!(book, order, agents)
+    # An unpublished first binding can otherwise widen the hot path to abstract Ledger.
+    ledger = (binding === nothing ? book.ledger : binding.ledger)::Union{Nothing,BookLedger}
+    if ledger !== nothing
+        qty = funded_quantity(ledger, book, order)
+        if qty < get_size(order)
+            resize || throw(ArgumentError("Insufficient funds, inventory or priced depth for order $(order.id)"))
+            iszero(qty) && return nothing
+            order.size[] = qty
+        end
+    end
+    binding === nothing || publish_binding!(book, agents, binding)
     msgs = add_order!(book, order, sim, params)
 
     # remove the matched orders from the agent's orders
@@ -17,7 +40,10 @@ function pass_order!(book::Book, order::Order, agents::Dict{Int64, Agent}, sim::
 
     # decide what to do with the remaining order
     if get_size(order) > 0
-        remaining_order!(order, owner, book)
+        if ledger !== nothing && order isa LimitOrder
+            change_reserve!(ledger, order, get_size(order), true)
+        end
+        remaining_order!(order, agents[order.agent], book)
     end
 
     # save order if requested
@@ -41,12 +67,14 @@ quotes stay current after each insertion. Seeding ends when trading starts.
 """
 function seed_order!(book::Book, order::Order, agents::Dict{Int,Agent}; update_quotes::Bool=true)
     order isa LimitOrder || throw(ArgumentError("Seed must be a limit order"))
-    owner = check_new_order!(book, order, agents)
+    binding = check_new_order!(book, order, agents)
     book.seeding || throw(ArgumentError("Seeding is closed for this book"))
     (order.is_bid ? order.price >= book.best_ask : order.price <= book.best_bid) &&
         throw(ArgumentError("Locked or crossed initial book at seed $(order.id)"))
+    opening_reserve!(binding === nothing ? book.ledger : binding.ledger, order)
+    binding === nothing || publish_binding!(book, agents, binding)
     register_id!(book, order.id)
-    remaining_order!(order, owner, book)
+    remaining_order!(order, agents[order.agent], book)
 end
 
 # Internal insertion for a validated seed or accepted limit remainder.
@@ -188,6 +216,8 @@ function match_order!(
         end
 
         msg = process_execution_information!(execution_size, order, passive, book, sim, params)
+        ledger = book.ledger
+        ledger === nothing || post_fill!(ledger, order, passive, execution_size, msg, sim["current_time"]::Int)
         push!(msgs, msg)
         # The detached level still contains its final order.
         level_exhausted && break

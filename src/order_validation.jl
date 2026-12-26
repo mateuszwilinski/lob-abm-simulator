@@ -56,6 +56,10 @@ the entire initial state before committing the binding, ID history and quotes.
 Never call this to reconstruct a running book from its remaining orders.
 """
 function adopt_book!(book::Book, agents::Dict{Int,Agent})
+    publish_binding!(book, agents, prepare_binding(book, agents))
+end
+
+function prepare_binding(book, agents)
     isnothing(book.registry) || throw(ArgumentError("Book already has an owner registry"))
     owners = Dict{Int,OwnerOrders}()
     seen = Base.IdSet()
@@ -91,6 +95,19 @@ function adopt_book!(book::Book, agents::Dict{Int,Agent})
     ask = isempty(book.asks) ? NaN : minimum(keys(book.asks))
     bid >= ask && throw(ArgumentError("Locked or crossed initial book ($bid / $ask)"))
 
+    ledger = prepare_ledger(book, agents)
+    if ledger !== nothing
+        for side in (book.bids, book.asks), level in values(side), order in level
+            opening_reserve!(ledger, order)
+        end
+    end
+    return (; owners, quantities, ids, bid, ask, ledger)
+end
+
+function publish_binding!(book, agents, binding)
+    (; owners, quantities, ids, bid, ask, ledger) = binding
+    publish_accounts!(ledger)
+    book.ledger = ledger
     book.live_sizes = quantities
     book.registry = agents
     book.owners = owners
@@ -102,10 +119,12 @@ end
 
 # Only a pristine empty book can bind implicitly. Raw setup needs explicit
 # adoption, so a failed submission never commits a partial binding.
-function bind_empty!(book, agents)
+bind_empty!(book, agents) = publish_binding!(book, agents, prepare_empty(book, agents))
+
+function prepare_empty(book, agents)
     isempty(book.bids) && isempty(book.asks) ||
         throw(ArgumentError("Call adopt_book! before trading on a manually populated book"))
-    adopt_book!(book, agents)
+    return prepare_binding(book, agents)
 end
 
 function check_new_order!(book, o, agents)
@@ -120,13 +139,14 @@ function check_new_order!(book, o, agents)
     agent = get(agents, o.agent, nothing)
     isnothing(agent) && throw(ArgumentError("Unknown order owner $(o.agent)"))
     if isnothing(book.registry)
-        bind_empty!(book, agents)
+        return prepare_empty(book, agents)
     else
         book.registry === agents || throw(ArgumentError("Different owner registry"))
         agent.id === o.agent && get(book.owners, o.agent, nothing) === agent.orders ||
             error("Corrupt owner binding for $(o.agent)")
     end
-    return agent
+    check_binding(book.ledger, agent, o.agent)
+    return nothing
 end
 
 function register_id!(book, id)
@@ -146,6 +166,7 @@ function check_passive(book, passive, bid, price)
     !isnothing(orders) && !isnothing(agent) && agent.id === passive.agent &&
         agent.orders === orders && get(orders, passive.id, nothing) === passive ||
         error("Missing or detached passive owner entry for order $(passive.id)")
+    check_binding(book.ledger, agent, passive.agent)
 end
 
 function live_order(book, order, agent)
@@ -162,6 +183,8 @@ function live_order(book, order, agent)
     registered = get(book.registry, order.agent, nothing)
     !isnothing(registered) && registered.id === order.agent && registered.orders === agent.orders ||
         error("Corrupt owner binding for $(order.agent)")
+    registered === agent || throw(ArgumentError("Expected registered owner for $(live.id)"))
+    check_binding(book.ledger, agent, live.agent)
     side = live.is_bid ? book.bids : book.asks
     level = get(side, live.price, nothing)
     isnothing(level) && error("Missing price queue for live order $(live.id)")

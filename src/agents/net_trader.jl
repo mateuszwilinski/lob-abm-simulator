@@ -74,6 +74,7 @@ Activate an agent, trade or cancel an existing trade and send a new message.
 function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
                  params::Dict, simulation::Dict, msg::Dict, calendar::Bool=false,
                  streams::NamedTuple=standalone_streams(agent), inputs=nothing)
+    get(agents, agent.id, nothing) === agent || throw(ArgumentError("Unregistered NetTrader"))
     # initialise new messages
     msgs = Vector{Dict}()
     
@@ -92,13 +93,11 @@ function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
         else
             side = msg["is_bid"]
         end
-        order_size = available_budget(agent.budget, side, book, expected_size, Inf)
-        if order_size >= 1
+        order = MarketOrder(expected_size, side, id, agent.id, book.symbol)
+        matching_msgs = fund_order!(book, order, agents, simulation, params)
+        if matching_msgs !== nothing
             msg["is_bid"] = side
             append!(msgs, msgs_to_neigbors(agent, msg, calendar, streams))
-            order = MarketOrder(order_size, side, id, agent.id, book.symbol)
-            matching_msgs = pass_order!(book, order, agents, simulation, params)
-            update_budget!(agent.budget, order, matching_msgs)
             append!(msgs, matching_msgs)
         end
     elseif msg["action"] == "LIMIT_ORDER"
@@ -122,13 +121,11 @@ function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
         else
             side = msg["is_bid"]
         end
-        order_size = available_budget(agent.budget, side, book, expected_size, price)
-        if order_size >= 1
+        order = LimitOrder(price, expected_size, side, id, agent.id, book.symbol)
+        matching_msgs = fund_order!(book, order, agents, simulation, params)
+        if matching_msgs !== nothing
             msg["is_bid"] = side
             append!(msgs, msgs_to_neigbors(agent, msg, calendar, streams))
-            order = LimitOrder(price, order_size, side, id, agent.id, book.symbol)
-            matching_msgs = pass_order!(book, order, agents, simulation, params)
-            update_budget!(agent.budget, order, matching_msgs)
             append!(msgs, matching_msgs)
         end
     elseif msg["action"] == "CANCEL_ORDER"
@@ -136,7 +133,6 @@ function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
             order_id = rand(streams.target, keys(agent.orders))
             order = agent.orders[order_id]
             
-            update_budget!(agent.budget, order)
             cancel_order!(order, book, agent, simulation, params)
         end
         renewal = self_msg(msg, agent.cancel_rate, streams.cancel_clock)
@@ -144,7 +140,7 @@ function action!(agent::NetTrader, book::Book, agents::Dict{Int64, Agent},
         observe_attempt(inputs, agent, msg, renewal, ())
     elseif msg["action"] == "UPDATE_ORDER"
         # that is the only case when net trader does not send a new message
-        update_budget!(agent.budget, msg)
+        settle_update!(book, agent, msg)
     else
         throw(error("Unknown action for a Net Trader."))
     end

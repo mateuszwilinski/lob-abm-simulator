@@ -1,4 +1,4 @@
-# Internal monetary values for read-only quotes. Live Budget still uses Float64.
+# Internal exact monetary values for funding, commitments and settlement.
 struct DecimalContext
     tick::Float64
     step::Int128

@@ -93,6 +93,12 @@ function _run_simulation(agents, book, messages, params, observer, selection=not
     check_recording(simulation, params; submission=true)
     isnothing(book.registry) && bind_empty!(book, agents)
     book.registry === agents || throw(ArgumentError("Different owner registry"))
+    if book.ledger !== nothing
+        length(book.ledger.owners) == length(agents) || throw(ArgumentError("Changed owner registry"))
+        for (id, agent) in agents
+            check_binding(book.ledger, agent, id)
+        end
+    end
     book.seeding = false
 
     # initiate agents
@@ -131,7 +137,7 @@ function _run_simulation(agents, book, messages, params, observer, selection=not
         else
             action!(agent, book, agents, params, simulation, msg, streams[id], inputs)
         end
-        add_new_msgs!(messages, new_msgs)
+        enqueue_replies!(messages, new_msgs, book.ledger)
         observer === nothing || observer(:processed, msg, length(new_msgs), length(messages))
     end
     fill_mid_price!(simulation, stop, book)
