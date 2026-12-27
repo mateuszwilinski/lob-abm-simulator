@@ -76,7 +76,7 @@ model_rng_metadata(cfg) = Dict(
     "derivation" => "UInt64[0x4c4f4241424d524e, 1, seed, reinterpret(UInt64, id), role]")
 
 # Require exact scalar types. Ordinary dictionary equality equates false, 0 and 0.0.
-same_setting(saved, expected) = typeof(saved) === typeof(expected) && saved == expected
+same_setting(saved, expected) = typeof(saved) === typeof(expected) && isequal(saved, expected)
 same_setting(saved, expected::AbstractDict) = saved isa AbstractDict && keys(saved) == keys(expected) &&
     all(same_setting(saved[k], v) for (k, v) in expected)
 same_setting(saved, expected::AbstractVector) = saved isa AbstractVector && length(saved) == length(expected) &&
@@ -163,9 +163,21 @@ function run_metadata(spec)
     return meta
 end
 
+# resolve returns editable dictionaries. Only strict replay forbids edits after
+# resolution, including changes to empty groups that may leave CSVs identical.
+function check_replay_config(spec)
+    check_digest(spec.source, spec.replay["config_sha256"], checksum(spec.source))
+    archived = read_settings(spec.source)
+    if haskey(archived, "net")
+        archived["net"] = normpath(dirname(spec.source), archived["net"])
+    end
+    same_setting(spec.config, archived) ||
+        throw(ArgumentError("Resolved replay configuration differs from the verified archive"))
+end
+
 """Create an exclusive run directory. The completion record is written last."""
 function structured(spec)
-    check_scheduled_groups(spec.config)
+    isnothing(spec.replay) || check_replay_config(spec)
     dir = spec.dir
     ispath(dir) && throw(ArgumentError("Run directory already exists: $dir"))
     meta = run_metadata(spec)

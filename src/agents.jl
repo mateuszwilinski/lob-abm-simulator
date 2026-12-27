@@ -103,10 +103,28 @@ end
 const SimpleStrategy = Union{NoiseTrader,Chartist,Fundamentalist,MarketMaker,MarketTaker}
 @inline declared_budget(a) = a isa Union{SimpleStrategy,NetTrader} ? a.budget : nothing
 
-# Temporary until the five handlers size their requests and settle passive fills.
-@inline function check_scheduled(a)
-    if a isa SimpleStrategy && a.budget !== nothing
-        throw(ArgumentError("Funded $(nameof(typeof(a))) requires 1.4d-II for scheduled trading. " *
-                            "Use setup and direct exchange operations only."))
+# Direct handler calls must use the registered actor too. Otherwise the
+# exchange would resolve a detached actor's ID to somebody else's budget.
+@inline function check_actor(agents, agent)
+    get(agents, agent.id, nothing) === agent ||
+        throw(ArgumentError("Unregistered $(nameof(typeof(agent)))"))
+end
+
+# Handlers return the original claims to the scheduler. Even a fully filled
+# limit gets its usual expiry, but a suppressed proposal never reached the book.
+function propose!(msgs, book, order, agents, simulation, params, horizon=nothing)
+    replies = fund_order!(book, order, agents, simulation, params)
+    replies === nothing && return
+    append!(msgs, replies)
+    if horizon !== nothing
+        expire = Dict{String, Union{String, Int64, Float64, Bool}}()
+        expire["recipient"] = order.agent
+        expire["book"] = book.symbol
+        expire["activation_time"] = simulation["current_time"] + horizon
+        expire["activation_priority"] = 1
+        expire["action"] = "CANCEL_ORDER"
+        expire["order_id"] = order.id
+        push!(msgs, expire)
     end
+    return
 end

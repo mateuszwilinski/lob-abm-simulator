@@ -221,7 +221,6 @@ function main(kind, argv)
     if spec.structured
         return structured(spec)
     end
-    check_scheduled_groups(spec.config)
     isfile(joinpath(spec.dir, "metadata.toml")) &&
         throw(ArgumentError("Refusing to overwrite a structured directory with --dir"))
     result = simulate(setup(spec.config))

@@ -1,0 +1,104 @@
+# Small mixed market. Money and shares are starting assets per individual owner.
+preset = "scheduled_funding"
+family = "simple"
+seed = 17
+experiment = 1
+tick_size = 0.01
+end_time = 400
+initial_time = 1
+time_unit = "simulation units"
+save_events = true
+snapshots = true
+levels = 3
+symbol = "ABC"
+fundamental_price = 100.0
+quarter_prices = [98.0, 100.0, 102.0]
+init_volume = 10
+init_size = 1
+init_book_sigma = 2.0
+init_owners = ["Fundamentalist", "Chartist", "NoiseTrader"]
+
+[scheduler]
+tie_break = "random"
+
+[scheduler.agent_priority]
+MarketMaker = -1
+MarketTaker = 1
+
+[[groups]]
+label = "MarketMaker(1)"
+count = 2
+funding = "individual"
+money = 500.0
+shares = 5
+rate = 16.0
+K = 2
+q = 0.25
+size = 2
+
+[[groups]]
+label = "MarketTaker(1)"
+count = 2
+funding = "individual"
+money = 500.0
+shares = 5
+rate = 25.0
+exit_time = 3
+time_sigma = 1.0
+size = 5
+chunk = 2
+chunk_sigma = 0.0
+
+[[groups]]
+label = "Fundamentalist(1)"
+count = 4
+funding = "individual"
+money = 500.0
+shares = 5
+limit_rate = 17.0
+market_rate = 24.0
+coeff = 0.8
+sigma = 0.4
+horizon = 22
+size = 3
+size_sigma = 1.0
+
+# These two groups share the same strategy parameters.
+[[groups]]
+label = "Chartist(1)"
+count = 3
+funding = "individual"
+money = 500.0
+shares = 5
+limit_rate = 18.0
+market_rate = 22.0
+coeff = 0.5
+sigma = 0.3
+horizon = 14
+size = 3
+size_sigma = 1.0
+
+[[groups]]
+label = "Chartist(2)"
+count = 3
+funding = "unrestricted"
+limit_rate = 18.0
+market_rate = 22.0
+coeff = 0.5
+sigma = 0.3
+horizon = 14
+size = 3
+size_sigma = 1.0
+
+[[groups]]
+label = "NoiseTrader(1)"
+count = 6
+funding = "individual"
+money = 500.0
+shares = 5
+limit_rate = 14.0
+market_rate = 25.0
+cancel_rate = 30.0
+sigma = 1.0
+size = 3
+size_sigma = 1.0

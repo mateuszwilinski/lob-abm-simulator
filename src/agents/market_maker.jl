@@ -2,7 +2,7 @@
     MarketMaker(id, rate, K, q, size, [budget])
 
 Create a Market Maker agent with given parameters and an empty dictionary of orders.
-An optional trailing `Budget` enables funded setup and direct exchange operations only.
+A trailing `Budget` funds each proposal from this owner’s free assets. Omit it for unrestricted trading.
 """
 function MarketMaker(
     id::T,
@@ -30,7 +30,6 @@ Initiate MarketMaker "agent" on the "book", for simulation with "params".
 """
 function initiate!(agent::MarketMaker, book::Book, params::Dict,
                    streams::NamedTuple=standalone_streams(agent))
-    check_scheduled(agent)
     msg = Dict{String, Union{String, Int64, Float64, Bool}}()
     msg["recipient"] = agent.id
     msg["book"] = book.symbol
@@ -53,7 +52,7 @@ Activate an agent, trade or cancel an existing trade and send a new message.
 function action!(agent::MarketMaker, book::Book, agents::Dict{Int64, Agent},
                  params::Dict, simulation::Dict, msg::Dict,
                  streams::NamedTuple=standalone_streams(agent), inputs=nothing)
-    check_scheduled(agent)
+    check_actor(agents, agent)
     # initialise new messages
     msgs = Vector{Dict}()
     
@@ -76,15 +75,13 @@ function action!(agent::MarketMaker, book::Book, agents::Dict{Int64, Agent},
             id = next_order_id!(simulation)
             order = LimitOrder(book, ask + k * agent.q, agent.size, false, id, agent.id;
                                context=(simulation, params))
-            matching_msgs = pass_order!(book, order, agents, simulation, params)
-            append!(msgs, matching_msgs)
+            propose!(msgs, book, order, agents, simulation, params)
 
             # bid ladder step
             id = next_order_id!(simulation)
             order = LimitOrder(book, bid - k * agent.q, agent.size, true, id, agent.id;
                                context=(simulation, params))
-            matching_msgs = pass_order!(book, order, agents, simulation, params)
-            append!(msgs, matching_msgs)
+            propose!(msgs, book, order, agents, simulation, params)
         end
 
         # send next ladder message
@@ -92,7 +89,7 @@ function action!(agent::MarketMaker, book::Book, agents::Dict{Int64, Agent},
         push!(msgs, renewal)
         observe_attempt(inputs, agent, msg, renewal, ())
     elseif msg["action"] == "UPDATE_ORDER"
-        nothing
+        settle_update!(book, agent, msg)
     else
         throw(error("Unknown action for a Market Maker."))
     end
