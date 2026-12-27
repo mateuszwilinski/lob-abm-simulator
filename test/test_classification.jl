@@ -73,10 +73,12 @@ end
         end
         @test all(i -> agents[i] isa model && agents[i].id == i, ids)
         fields = fieldnames(typeof(agents[first(ids)]))[3:end]  # Skip ID and orders.
-        @test all(i -> map(f -> getfield(agents[i], f), fields) === args, ids)
+        # Funding is a separate trailing field. All 15 published groups stay unrestricted.
+        @test last(fields) === :budget
+        @test all(i -> map(f -> getfield(agents[i], f), fields) === (args..., nothing), ids)
         # Compare values and types without allocating the 36-million-step price history.
         old = legacy["groups"][index]
-        @test all(old[string(f)] === (f in time_fields ? 100 * v : v) for (f, v) in zip(fields, args))
+        @test all(old[string(f)] === (f in time_fields ? 100 * v : v) for (f, v) in zip(fields[1:end-1], args))
     end
 
     # A shorter workload moves the quarter shocks but reaches both chartist horizons.
