@@ -658,7 +658,11 @@ julia --project=. experiments/run_simple_abm.jl --replay results/classification-
 ```
 
 Replay verifies the completed run's metadata, resolved configuration,
-archived network when applicable and any retained simulation CSVs. The
+ordered group map, archived network when applicable and any retained simulation CSVs.
+Keep `groups.toml` as a regular file alongside `config.toml`. Its bytes must
+match the recorded SHA-256 digest. The ordered labels, counts and both ID
+endpoints must also agree with the configuration, including empty groups.
+Replay checks the map again before creating the destination. The
 original simulation CSVs can be removed to save space if their SHA-256
 digests remain in the metadata. Keep all other files together. The new
 run records its source and outcome, and completes only when each expected

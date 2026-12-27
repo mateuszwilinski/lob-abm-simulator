@@ -139,6 +139,8 @@
             @test run["status"] == "complete" && run["replay"]["outcome"] == "matched"
             @test run["replay"]["source_run"] == src
             @test run["model_rng"] == policy
+            @test Set(keys(run["replay"])) == Set(["source_run", "source_revision",
+                "config_sha256", "expected_sha256", "outcome"])
             @test keys(run["replay"]["expected_sha256"]) == keys(files)
             @test_throws ArgumentError driver(args)  # Destination exists.
             @test snapshot(src) == original
@@ -184,6 +186,89 @@
         cfg = Experiments.resolve(:simple, ["--config", standalone, "--seed", "42"]).config
         @test cfg["seed"] == 42
         @test_throws ArgumentError Experiments.resolve(:simple, ["--replay", tmp, "--run-dir", tmp * "-copy"])
+    end
+end
+
+@testset "Strict replay authenticates the ordered group map" begin
+    mktempdir() do tmp
+        graph = joinpath(tmp, "empty.csv")
+        write(graph, "")
+        for (kind, driver, flags) in (
+            (:simple, SimpleABM.main, ["--mm1","1","--mm2","0"]),
+            (:net, NetABM.main, ["--agents","1","--net",graph]))
+            src = joinpath(tmp, string(kind))
+            dst = src * "-verified"
+            args = ["--replay",src,"--run-dir",dst]
+            driver([flags; "--seed"; "17"; "-e"; "16"; "--run-dir"; src])
+            path = joinpath(src, "groups.toml")
+            record = joinpath(src, "metadata.toml")
+            original, metadata = read(path), read(record)
+            data = TOML.parsefile(path)
+            @test first(data["groups"])["count"] === 1
+            @test !haskey(TOML.parsefile(record), "group_funding")
+            spec = Experiments.resolve(kind, args)
+            function restamp(digest)
+                meta = TOML.parse(String(copy(metadata)))
+                file = meta["files"]["groups.toml"]
+                isnothing(digest) ? delete!(file, "sha256") : (file["sha256"] = digest)
+                Experiments.save_toml(record, meta)
+            end
+            function reject(; resolved=false)
+                before = Dict(f => read(joinpath(src,f)) for f in readdir(src))
+                @test_throws "groups.toml" (resolved ? Experiments.structured(spec) : driver(args))
+                @test !ispath(dst)
+                @test before == Dict(f => read(joinpath(src,f)) for f in readdir(src))
+                write(record, metadata)
+                islink(path) || write(path, original)
+            end
+            function changed(edit)
+                copy_map = deepcopy(data)
+                edit(copy_map["groups"])
+                Experiments.save_toml(path, copy_map)
+                restamp(Experiments.checksum(path))
+                reject()
+            end
+            changed(rows -> (rows[1]["count"] = true))
+            changed(rows -> (rows[1]["first_id"] = 1.0))
+            changed(rows -> (rows[1]["last_id"] += 1))
+            changed(rows -> (rows[1]["surplus"] = 1))
+            changed(rows -> push!(rows, copy(first(rows))))
+            if kind == :simple
+                @test data["groups"][2]["count"] == 0
+                changed(rows -> deleteat!(rows, 2))
+                changed(rows -> push!(rows, copy(rows[2])))
+                changed(reverse!)
+                changed(rows -> (rows[2] = copy(first(rows))))
+                changed(rows -> (rows[2]["label"] = "MarketMaker(9)"))
+            end
+            for digest in (nothing, 0, "bogus", "f"^64)
+                restamp(digest)
+                reject()
+            end
+            write(path, "[[broken")
+            restamp(Experiments.checksum(path))
+            reject()
+            rm(path)
+            reject()
+            mv(path, src * "-saved")
+            symlink(src * "-saved", path)
+            reject()
+            @test islink(path)
+            rm(path)
+            mv(src * "-saved", path)
+            for update in (false,true)
+                # Even a semantically equivalent map must keep its resolved digest.
+                write(path, original, "\n")
+                update && restamp(Experiments.checksum(path))
+                reject(resolved=true)
+            end
+            restamp("0"^64)
+            reject(resolved=true)
+            Experiments.structured(spec)
+            @test read(joinpath(dst, "groups.toml")) == original
+            @test_throws "already exists" driver(args)
+            @test read(joinpath(dst, "groups.toml")) == original
+        end
     end
 end
 

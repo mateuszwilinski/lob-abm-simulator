@@ -88,23 +88,30 @@ function preflight_mixed(l::Ledger{C,M}, book, o, qty, active) where {C,M}
     limit = o isa LimitOrder ? o.price : (buy ? Inf : -Inf)
     eligible(p) = buy ? p <= limit : p >= limit
     eligible(price) || return
-    credits = IdDict{Account{M},Tuple{M,Int}}()
+    credits = nothing
     levels = nothing
     while eligible(price)
-        for passive in checked_level(side, price)
+        for entry in checked_level(side, price)
+            passive = entry::LimitOrder{Int,Float64}
             check_passive(book, passive, !buy, price)
             n = min(qty, get_size(passive))
             resting = get(l.accounts, passive.agent, nothing)
             buyer, seller = buy ? (active, resting) : (resting, active)
             if buyer !== seller
+                # A finishing lot needs no accumulator unless earlier receipts exist.
+                if credits === nothing && n < qty
+                    credits = IdDict{Account{M},Tuple{M,Int}}()
+                end
                 if buyer !== nothing
-                    cash, shares = get!(() -> wealth(buyer), credits, buyer)
-                    credits[buyer] = (cash, Base.checked_add(shares, n))
+                    cash, shares = credits === nothing ? wealth(buyer) : get!(() -> wealth(buyer), credits, buyer)
+                    updated = Base.checked_add(shares, n)
+                    credits === nothing || (credits[buyer] = (cash, updated))
                 end
                 if seller !== nothing
-                    cash, shares = get!(() -> wealth(seller), credits, seller)
+                    cash, shares = credits === nothing ? wealth(seller) : get!(() -> wealth(seller), credits, seller)
                     amount = money_cost(unit_price(l.context, price), n)
-                    credits[seller] = (money_add(cash, amount), shares)
+                    updated_cash = money_add(cash, amount)
+                    credits === nothing || (credits[seller] = (updated_cash, shares))
                 end
             end
             qty -= n
@@ -112,7 +119,7 @@ function preflight_mixed(l::Ledger{C,M}, book, o, qty, active) where {C,M}
         end
         (price == limit || length(side) == 1) && return
         if levels === nothing
-            levels = sort!(collect(keys(side)); rev=buy)
+            levels = sort!([p for p in keys(side) if eligible(p)]; rev=buy)
             pop!(levels) # best already checked
         end
         isempty(levels) && return

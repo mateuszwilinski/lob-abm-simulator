@@ -95,6 +95,37 @@ assignments read the live orders by ID immediately after setup. An unfunded
 manual owner fails setup. Generated network orders may move whole to a
 different constrained trader after all affordable originals are protected.
 
+### Counting passive updates and claims
+
+Every fill issues one priority-zero update for the resting owner. It creates
+a financial claim only when that owner has an account. Check the recipient
+on the resting order before the fill. A partial fill creates its own reply,
+as does a self-fill. The two chartist groups in the scheduled example have
+different funding, so classifying by strategy name alone gives a wrong total.
+
+Count updates issued, updates delivered, funded claims created and funded
+claims settled independently. At each completed activation, the difference
+between claims created and settled must equal `pending_credits(book)`.
+Check each pending amount against its original message and the corresponding
+owner's pending asset. An unrestricted notification has no financial effect.
+The ordered update digest covers **all** replies. Zero pending claims at the
+horizon says nothing about how many claims were settled.
+
+For a reproducible check, run the [mixed example](../examples/scheduled_funding.toml)
+with the [documented commands](../README.md#funding-and-passive-settlement).
+With the supplied seed and settings it produces 295 executions. Of the 295
+passive notifications, 255 settle funded claims and 40 go to unrestricted
+owners. Reconstruct the passive group from the type-4 row's `agent_id` and
+the ordered ID ranges in `groups.toml`. Read the corresponding group's
+funding in `config.toml`. Verify delivered amounts during simulation.
+An event file alone does not establish delivery.
+
+For comparisons of accounting cost, verify identical accepted quantities,
+event order, final inventory of orders and future queue first. In particular,
+a funded market buy needs priced ask depth even with ample cash. Keep
+one-time setup and CSV export separate from simulation. Pair warmed runs
+on fresh books and report each simulation's time including garbage collection.
+
 ### Measuring exchange work
 
 For fixed-flow replay both arms restore the same final opening assignments
