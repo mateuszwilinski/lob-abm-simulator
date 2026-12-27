@@ -112,7 +112,7 @@ end
 
 # Handlers return the original claims to the scheduler. Even a fully filled
 # limit gets its usual expiry, but a suppressed proposal never reached the book.
-function propose!(msgs, book, order, agents, simulation, params, horizon=nothing)
+@inline function propose!(msgs, book, order, agents, simulation, params, horizon=nothing)
     replies = fund_order!(book, order, agents, simulation, params)
     replies === nothing && return
     append!(msgs, replies)

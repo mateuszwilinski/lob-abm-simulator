@@ -68,6 +68,18 @@ function seed_quotes(orders)
     return bid, ask
 end
 
+# Iterate a concrete ID range even though the resolved TOML fields are dynamic.
+function check_opening_range(agents, ids, ::Type{T}, funded, label) where T
+    for id in ids
+        owner = get(agents, id, nothing)
+        owner isa T && owner.id === id ||
+            throw(ArgumentError("Inconsistent opening group membership for $label at owner $id"))
+        (owner.budget !== nothing) == funded ||
+            throw(ArgumentError("Inconsistent opening funding for $label at owner $id"))
+    end
+    nothing
+end
+
 # Check the post-override ranges against the registry, including owners that
 # may receive a deferred order without having been sampled themselves.
 function opening_groups(cfg, agents)
@@ -86,13 +98,7 @@ function opening_groups(cfg, agents)
         family = first(split(label, '('))
         ctor, _ = CONSTRUCTORS[family]
         funded = group_funding(group) == "individual"
-        for id in ids
-            owner = get(agents, id, nothing)
-            owner isa ctor && owner.id === id ||
-                throw(ArgumentError("Inconsistent opening group membership for $label at owner $id"))
-            (owner.budget !== nothing) == funded ||
-                throw(ArgumentError("Inconsistent opening funding for $label at owner $id"))
-        end
+        check_opening_range(agents, ids, ctor, funded, label)
         (network || family in cfg["init_owners"]) && push!(eligible, label => ids)
     end
     return eligible
