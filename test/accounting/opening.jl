@@ -35,6 +35,55 @@
         end
     end
 
+    @testset "Opening provenance includes unsampled recipients" begin
+        fund(id) = Fundamentalist(id,1.,1.,1.,0.,1,1,0.,Budget(1,0.))
+        chart(id) = Chartist(id,1.,1.,1.,0.,1,1,0.,Budget(0,0.))
+        agents = Dict{Int,Agent}(7=>chart(7), 8=>fund(8))
+        b = Book("ABC",0.01)
+        ask = LimitOrder(b,100.,1,false,1,7)
+        @test_throws "membership for owner 8 in Chartist(1)" L.seed_generated!(
+            b,agents,[ask],17;groups=["Chartist(1)"=>[7,8]])
+        untouched(b,agents)
+        @test get_size(ask) == 1
+        # A spare share in the other family cannot cure a real shortage.
+        groups = ["Chartist(1)"=>[7], "Fundamentalist(1)"=>[8]]
+        @test_throws "aggregate insufficiency" L.seed_generated!(b,agents,[ask],17;groups)
+        untouched(b,agents)
+        agents[7].budget.shares = 1
+        @test_throws "membership for owner 8" L.seed_generated!(
+            b,agents,[ask],17;groups=["Chartist(1)"=>[7,8]])
+        untouched(b,agents)
+        L.seed_generated!(b,agents,[ask],17;groups)
+        @test only(b.asks[100.]) === agents[7].orders[1] === ask
+        @test account_state(b,8).free_shares == 1
+
+        cfg = Experiments.resolve(:net, ["--agents","2","--seed","17"]).config
+        cfg["init_volume"] = 1
+        only(cfg["groups"])["shares"] = 0
+        agents = Experiments.make_agents(cfg["groups"])
+        sampled = rand(copy(L.book_streams(17).owner),keys(agents))
+        other = 3 - sampled
+        genuine = agents[other]
+        b = Book("ABC",cfg["tick_size"];id_policy=:increasing)
+        generate!() = Experiments.fill_book!(b,agents,cfg;draw_price=(f,s)->101.)
+        agents[other] = fund(other)
+        @test_throws "membership for NetTrader at owner $other" generate!()
+        untouched(b,agents)
+        agents[other] = trader(sampled,1,0.)
+        @test_throws "membership for NetTrader at owner $other" generate!()
+        untouched(b,agents)
+        agents[other] = NetTrader(other,1.,2.,3.,4.,0.,1,0.,nothing)
+        @test_throws "funding for NetTrader at owner $other" generate!()
+        untouched(b,agents)
+        agents[other] = genuine
+        @test_throws "aggregate insufficiency" generate!()
+        untouched(b,agents)
+        genuine.budget.shares = 1
+        generate!()
+        @test only(b.asks[101.]) === genuine.orders[1]
+        @test isempty(agents[sampled].orders) && account_state(b,other).reserved_shares == 1
+    end
+
     @testset "Protect later originals before replacements" for policy in (:general,:increasing)
         b=Book("ABC",0.01;id_policy=policy)
         # 31 can only fund the cheaper bid. 19 needs all of its cash for
