@@ -220,67 +220,117 @@ end
         @test f.book.ledger === nothing && custom.budget.account === nothing
     end
 
-    @testset "Pending handler $T refuses before side effects" for (T, create, action) in strategies[1:5]
+    @testset "Funded $T initiation, delivery and binding" for (T, create, action) in strategies[1:5]
         a = create(1,Budget(2,300.))
         f = venue(a,net(2,nothing))
         (; book, agents, params, sim) = f
-        params["end_time"] = 2
+        params["end_time"] = sim["current_time"] = 2
         msg = Dict{String,Any}("action"=>action, "recipient"=>1, "book"=>"ABC",
                                "activation_time"=>2, "activation_priority"=>1)
-        q = EventCalendar()
-        push!(q,msg)
-        original_msg = copy(msg)
+        original = copy(msg)
         streams = L.agent_streams(17,a)
         draws() = map(r -> rand(copy(r),UInt64,4),streams)
-        captured = Ref(false)
-        function refuses(fn)
-            before = snapshot(f)
-            rng = draws()
-            err = try
-                fn()
-                nothing
-            catch e
-                e
-            end
-            @test err isa ArgumentError && occursin("1.4d-II",err.msg) &&
-                  occursin(string(nameof(T)),err.msg)
-            @test !captured[] && !isdefined(q,:rng) && q.sequence == length(q) == 1
-            @test first(first(q)) === msg && msg == original_msg
-            @test isequal(snapshot(f),before) && draws() == rng
-        end
-        refuses(() -> run_simulation(agents,book,q,params))
-        @test book.registry === nothing && a.budget.account === nothing
+        before, rng = snapshot(f), draws()
+        detached = create(1,nothing)
+        @test_throws "Unregistered" L.action!(detached,book,agents,params,sim,msg,streams)
+        @test isequal(snapshot(f),before) && msg == original && draws() == rng
+        @test book.registry === nothing && isempty(detached.orders)
+        initial = L.initiate!(a,book,params,streams)
+        @test any(m -> m["action"] == action, initial)
+        @test isequal(snapshot(f),before) && a.budget.account === nothing
+        @test (draws() == rng) == (T === MarketMaker) # deterministic opening only
+
+        # A manual ask gives every strategy a real passive claim, even the taker.
         ask = LimitOrder(book,100.,1,false,1,1)
         seed_order!(book,ask,agents)
-        params["first_id"] = sim["last_id"] = 1
-        sim["current_time"] = 2
-        refuses(() -> L._run_simulation(agents,book,q,params,nothing;
-                                        capture=_ -> (captured[] = true)))
-        refuses(() -> L.initiate!(a,book,params,streams))
-        refuses(() -> L.action!(a,book,agents,params,sim,msg,streams))
+        q = EventCalendar()
+        push!(q,msg)
+        captured = Ref(false)
+        before, rng = snapshot(f), draws()
+        @test_throws "first_id" L._run_simulation(agents,book,q,params,nothing;
+                                                  capture=_ -> (captured[] = true))
+        @test !captured[] && !isdefined(q,:rng) && q.sequence == length(q) == 1
+        @test first(first(q)) === msg && msg == original
+        @test isequal(snapshot(f),before) && draws() == rng
         @test book.seeding && a.orders[1] === ask && assets(f,1) == (300,1,0,1,0,0)
+        sim["last_id"] = 2
+        credit = only(send(f,MarketOrder(1,true,2,2,"ABC")))
+        deliver(m) = L.action!(a,book,agents,params,sim,m,streams)
+        @test isempty(a.orders) && assets(f,1) == (300,1,0,0,100,0)
+        before, rng = snapshot(f), draws()
+        @test_throws ArgumentError deliver(copy(credit))
+        @test_throws ArgumentError L.action!(agents[2],book,agents,params,sim,credit)
+        credit["exec_size"] = 2
+        @test_throws ArgumentError deliver(credit)
+        credit["exec_size"] = 1
+        @test isequal(snapshot(f),before)
+        @test isempty(deliver(credit)) && assets(f,1) == (400,1,0,0,0,0)
+        @test_throws ArgumentError deliver(credit)
+        @test draws() == rng && isequal(sim,last(before)) && pending_credits(book)==0
+        @test !isempty(deliver(msg)) && msg == original
+
+        # Invalid endowments on first binding must still fail before the
+        # opening activation. A corrected retry uses the very same queue.
+        a = create(1,Budget(2,300.))
+        other = net(2,a.budget)
+        f = venue(a,other)
+        f.params["end_time"] = 2
+        before = snapshot(f)
+        @test_throws "Budget shared" run_simulation(f.agents,f.book,q,f.params)
+        @test isequal(snapshot(f),before) && f.book.registry === nothing && a.budget.account === nothing
+        @test q.sequence == length(q) == 1 && first(first(q)) === msg && msg == original
+        f.agents[2] = net(2,nothing)
+        delivered = Dict[]
+        observe(stage,m,added,depth) = stage === :processed && push!(delivered,m)
+        result = L._run_simulation(f.agents,f.book,q,f.params,observe;
+                                   capture=_ -> (captured[] = true))
+        @test captured[] && isdefined(q,:rng) && !f.book.seeding
+        @test count(m -> m === msg, delivered) == 1 && msg == original
+        @test result["current_time"] == 2 && first(last(first(q))) > 2
+        @test a.budget.account === f.book.ledger.accounts[1] && pending_credits(f.book)==0
     end
 
-    @testset "Empty market buy propagates only when submitted" for constrained in (false,true)
+    @testset "Market buy propagates only when submitted" for constrained in (false,true), depth in 0:1
         f = venue(net(1,constrained ? Budget(0,1e9) : nothing),net(2,nothing),net(3,nothing))
         push!(f.agents[1].neighbors,(2,1.0))
         q = EventCalendar()
+        if depth == 1
+            seed_order!(f.book,LimitOrder(f.book,100.,1,false,1,3),f.agents)
+            f.params["first_id"] = 1
+        end
         # The recipient inherits a buy from 3. Its only onward contact is 2.
         push!(q,Dict{String,Any}("book"=>"ABC", "recipient"=>1, "action"=>"MARKET_ORDER",
             "activation_time"=>1, "activation_priority"=>2, "info"=>3, "is_bid"=>true))
         sim = run_simulation(f.agents,f.book,q,f.params)
-        @test sim["last_id"] == 1 && pending_credits(f.book) == 0
+        @test sim["last_id"] == 1+depth && pending_credits(f.book) == 0
         followers = filter(m -> get(m,"info",nothing) !== nothing,[pop!(q) for _ in 1:length(q)])
-        if constrained
+        if constrained && depth == 0
             @test isempty(sim["events"]) && isempty(followers) && f.book.highest_id == 0
             @test assets(f,1) == (1_000_000_000,0,0,0,0,0)
         else
-            event = only(sim["events"])
-            @test (event.type,event.size,event.direction,event.order_id) == (0,3,-1,1)
-            @test f.book.ledger === nothing && f.book.highest_id == 1
+            events = sim["events"]
+            @test length(events) == depth+1
+            if depth == 1
+                @test first(events) == Event(1,4,1,1,100.,false,3,2,1)
+            end
+            accepted = constrained ? 1 : 3
+            event = last(events)
+            @test (event.type,event.size,event.direction,event.order_id) == (0,accepted-depth,-1,1+depth)
+            @test (f.book.ledger === nothing) == !constrained && f.book.highest_id == 1+depth
+            @test assets(f,1) == (constrained ? (999_999_900,1,0,0,0,0) : nothing)
             reply = only(followers)
             @test reply["recipient"] == 2 && reply["info"] == 1 && reply["is_bid"]
             @test reply["activation_priority"] == 2 && reply["activation_time"] > 1
         end
+    end
+
+    @testset "A funded market sale can expire without bids" begin
+        f = venue(net(1,Budget(3,0.)),net(2,nothing))
+        q = EventCalendar()
+        push!(q,Dict{String,Any}("book"=>"ABC","recipient"=>1,"action"=>"MARKET_ORDER",
+            "activation_time"=>1,"activation_priority"=>2,"info"=>2,"is_bid"=>false))
+        sim = run_simulation(f.agents,f.book,q,f.params)
+        @test isequal(only(sim["events"]), Event(1,0,1,3,NaN,false,1))
+        @test assets(f,1) == (0,3,0,0,0,0)
     end
 end

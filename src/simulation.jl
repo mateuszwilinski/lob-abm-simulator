@@ -25,7 +25,8 @@ dictionary keys and native `Int` values in both message fields and stored
 priority pairs. Ordinary `PriorityQueue()` works. Typed queues that convert
 these fields to `Float64`, `UInt64` or `Int32` are unsupported.
 Both queues are used in place, including preloaded messages.
-Only NetTrader supports scheduled individual funding until 1.4d-II.
+Each built-in strategy with a `Budget` sizes its proposals against its own
+free assets. Passive credits become available when their updates run.
 The agents, book and queue are mutated. Use fresh instances for independent runs.
 
 Built-in traders use private model-rng-v1 streams derived from the nonnegative
@@ -75,7 +76,6 @@ function _run_simulation(agents, book, messages, params, observer, selection=not
     counter isa Int && counter >= book.highest_id ||
         throw(ArgumentError("first_id must be an Int covering all accepted IDs (>= $(book.highest_id))"))
 
-    foreach(check_scheduled, values(agents))
     streams = model_streams(get(params, "seed", 0), agents)
     capture === nothing || capture(streams)
     policy = _scheduler(messages, agents, params)

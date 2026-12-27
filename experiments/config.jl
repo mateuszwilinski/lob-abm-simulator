@@ -98,17 +98,6 @@ function group_funding(group)
     return mode
 end
 
-# Temporary 1.4d-I boundary. Direct setup is available for all configurations.
-function check_scheduled_groups(cfg)
-    for group in cfg["groups"]
-        label = group["label"]
-        if group["count"] > 0 && label != "NetTrader" && group_funding(group) == "individual"
-            throw(ArgumentError("Scheduled trading with individual funding for $label requires " *
-                                "1.4d-II. Use Experiments.setup for direct exchange operations."))
-        end
-    end
-end
-
 function validate(cfg, kind)
     network = kind == :net
     fields = Dict{String,Type}(

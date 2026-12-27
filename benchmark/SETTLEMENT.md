@@ -9,8 +9,8 @@ submission. The default simple and classification populations remain unrestricte
 The D, FIFO and Z audits assume individual network accounts. For
 unrestricted networks use [the controlled example](../examples/unrestricted_network.jl).
 The [funded heterogeneous example](../examples/funded_setup.jl) exercises
-setup and direct settlement only. Scheduled trading by these five strategies
-with budgets is disabled until 1.4d-II. The economic digest skips absent
+direct settlement. The [scheduled example](../examples/scheduled_funding.toml)
+uses both policies and all five heterogeneous strategies. The economic digest skips absent
 budgets so the new optional field has the same representation as an
 unrestricted owner in 1.4c. Exact balances are checked separately.
 
@@ -39,6 +39,16 @@ done
 julia --startup-file=no --project=. --heap-size-hint=420M benchmark/settlement_replay.jl D "$work/profile" profile
 julia --startup-file=no --project=. benchmark/settlement_micro.jl "$work/ops"
 ```
+
+For the short heterogeneous example and strict replay, follow the
+[funding instructions](../README.md#funding-and-passive-settlement). Each
+maker refresh contains several sequential proposals. Each taker plan can
+leave children in the future queue. Count the activated children separately
+from plans. A zero-fill submission can still be accepted. A suppressed
+proposal has no event. Count it using the strategy demand and ID allocation,
+never from a zero remainder. Check pending receipts between actions and
+reconcile funded owners with signed flows across unrestricted counterparties.
+A change of funding can change activity even with paired clocks and marks.
 
 ### Workloads and reconciliation
 

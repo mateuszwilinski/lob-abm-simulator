@@ -2,7 +2,7 @@
     Chartist(id, limit_rate, market_rate, coeff, sigma, horizon, size, size_sigma, [budget])
 
 Create a Chartist agent with given parameters and an empty dictionary of orders.
-An optional trailing `Budget` enables funded setup and direct exchange operations only.
+A trailing `Budget` funds each proposal from this owner’s free assets. Omit it for unrestricted trading.
 """
 function Chartist(
     id::T,
@@ -32,11 +32,10 @@ end
 """
     initiate!(agent, book, params)
 
-Initiate NoiseTrader "agent" on the "book", for simulation with "params".
+Initiate Chartist "agent" on the "book", for simulation with "params".
 """
 function initiate!(agent::Chartist, book::Book, params::Dict,
                    streams::NamedTuple=standalone_streams(agent))
-    check_scheduled(agent)
     lmt_msg = Dict{String, Union{String, Int64, Float64, Bool}}()
     lmt_msg["recipient"] = agent.id
     lmt_msg["book"] = book.symbol
@@ -69,7 +68,7 @@ Activate an agent, trade or cancel an existing trade and send a new message.
 function action!(agent::Chartist, book::Book, agents::Dict{Int64, Agent},
                  params::Dict, simulation::Dict, msg::Dict,
                  streams::NamedTuple=standalone_streams(agent), inputs=nothing)
-    check_scheduled(agent)
+    check_actor(agents, agent)
     # initialise new messages
     msgs = Vector{Dict}()
     
@@ -102,18 +101,7 @@ function action!(agent::Chartist, book::Book, agents::Dict{Int64, Agent},
         cancel_inconsistent_orders!(agent, book, is_bid, params, simulation, expected_price)
 
         # pass new limit order to the book
-        matching_msgs = pass_order!(book, order, agents, simulation, params)
-        append!(msgs, matching_msgs)
-
-        # send expiration message
-        expire = Dict{String, Union{String, Int64, Float64, Bool}}()
-        expire["recipient"] = agent.id
-        expire["book"] = book.symbol
-        expire["activation_time"] = simulation["current_time"] + agent.horizon
-        expire["activation_priority"] = 1
-        expire["action"] = "CANCEL_ORDER"
-        expire["order_id"] = order.id
-        push!(msgs, expire)
+        propose!(msgs, book, order, agents, simulation, params, agent.horizon)
 
         # prepare next limit order message
         renewal = self_msg(msg, agent.limit_rate, streams.limit_clock)
@@ -140,8 +128,7 @@ function action!(agent::Chartist, book::Book, agents::Dict{Int64, Agent},
             cancel_inconsistent_orders!(agent, book, is_bid, params, simulation)
 
             # match new market order
-            matching_msgs = pass_order!(book, order, agents, simulation, params)
-            append!(msgs, matching_msgs)
+            propose!(msgs, book, order, agents, simulation, params)
         end
 
         # prepare next market order message
@@ -155,7 +142,7 @@ function action!(agent::Chartist, book::Book, agents::Dict{Int64, Agent},
             cancel_order!(order, book, agent, simulation, params)
         end
     elseif msg["action"] == "UPDATE_ORDER"
-        nothing
+        settle_update!(book, agent, msg)
     else
         throw(error("Unknown action for a Chartist Trader."))
     end

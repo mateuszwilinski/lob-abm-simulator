@@ -2,7 +2,7 @@
     MarketTaker(id, rate, exit_time, time_sigma, size, chunk, chunk_sigma, [budget])
 
 Create a Market Taker agent with given parameters and an empty dictionary of orders.
-An optional trailing `Budget` enables funded setup and direct exchange operations only.
+A trailing `Budget` funds each proposal from this owner’s free assets. Omit it for unrestricted trading.
 """
 function MarketTaker(
     id::T,
@@ -34,7 +34,6 @@ Initiate MarketTaker "agent" on the "book", for simulation with "params".
 """
 function initiate!(agent::MarketTaker, book::Book, params::Dict,
                    streams::NamedTuple=standalone_streams(agent))
-    check_scheduled(agent)
     msg = Dict{String, Union{String, Int64, Float64}}()
     msg["recipient"] = agent.id
     msg["book"] = book.symbol
@@ -58,7 +57,7 @@ Activate an agent, trade or cancel an existing trade and send a new message.
 function action!(agent::MarketTaker, book::Book, agents::Dict{Int64, Agent},
                  params::Dict, simulation::Dict, msg::Dict,
                  streams::NamedTuple=standalone_streams(agent), inputs=nothing)
-    check_scheduled(agent)
+    check_actor(agents, agent)
     # initialise new messages
     msgs = Vector{Dict}()
     
@@ -93,8 +92,9 @@ function action!(agent::MarketTaker, book::Book, agents::Dict{Int64, Agent},
     elseif msg["action"] == "MARKET_ORDER"
         id = next_order_id!(simulation)
         order = MarketOrder(msg["chunk"], msg["is_bid"], id, agent.id, book.symbol)
-        matching_msgs = pass_order!(book, order, agents, simulation, params)
-        append!(msgs, matching_msgs)
+        propose!(msgs, book, order, agents, simulation, params)
+    elseif msg["action"] == "UPDATE_ORDER"
+        settle_update!(book, agent, msg)
     else
         throw(error("Unknown action for a Market Taker."))
     end

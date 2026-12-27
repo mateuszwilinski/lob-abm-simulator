@@ -68,24 +68,38 @@ function seed_quotes(orders)
     return bid, ask
 end
 
-# Keep the full label and final ID range. Families only determine eligibility.
+# Iterate a concrete ID range even though the resolved TOML fields are dynamic.
+function check_opening_range(agents, ids, ::Type{T}, funded, label) where T
+    for id in ids
+        owner = get(agents, id, nothing)
+        owner isa T && owner.id === id ||
+            throw(ArgumentError("Inconsistent opening group membership for $label at owner $id"))
+        (owner.budget !== nothing) == funded ||
+            throw(ArgumentError("Inconsistent opening funding for $label at owner $id"))
+    end
+    nothing
+end
+
+# Check the post-override ranges against the registry, including owners that
+# may receive a deferred order without having been sampled themselves.
 function opening_groups(cfg, agents)
     groups = get(cfg, "groups", nothing)
     groups === nothing && return nothing
-    any(g -> g["count"] > 0 && group_funding(g) == "individual", groups) || return nothing
+    network = cfg["family"] == "net"
     eligible = Pair{String,UnitRange{Int}}[]
-    for row in group_map(groups)
+    rows = group_map(groups)
+    !isempty(rows) && last(rows)["last_id"] == length(agents) ||
+        throw(ArgumentError("Inconsistent opening group population"))
+    for (group, row) in zip(groups, rows)
         label = row["label"]
         ids = row["first_id"]:row["last_id"]
-        if cfg["family"] == "simple"
-            family = first(split(label, '('))
-            family in cfg["init_owners"] || continue
-            # A hand-built registry must agree with the sampler's family filter.
-            ctor, _ = CONSTRUCTORS[family]
-            all(id -> get(agents, id, nothing) isa ctor, ids) ||
-                throw(ArgumentError("Inconsistent opening owner range for $label"))
-        end
-        push!(eligible, label => ids)
+        (network ? label == "NetTrader" : any(p -> last(p) == label, SIMPLE_FLAGS)) ||
+            throw(ArgumentError("Invalid opening group $label"))
+        family = first(split(label, '('))
+        ctor, _ = CONSTRUCTORS[family]
+        funded = group_funding(group) == "individual"
+        check_opening_range(agents, ids, ctor, funded, label)
+        (network || family in cfg["init_owners"]) && push!(eligible, label => ids)
     end
     return eligible
 end
@@ -93,6 +107,7 @@ end
 function fill_book!(book, agents, cfg; draw_price=nothing, inputs=nothing, capture=nothing)
     book.seeding && isempty(book.bids) && isempty(book.asks) ||
         throw(ArgumentError("Generated liquidity requires an empty book during seeding"))
+    groups = opening_groups(cfg, agents)
     # The two original samplers consume randomness differently. Keep both and
     # preserve the order of the dictionary keys when filtering eligible owners.
     owners = keys(agents)
@@ -137,8 +152,7 @@ function fill_book!(book, agents, cfg; draw_price=nothing, inputs=nothing, captu
         bid, ask = seed_quotes(orders)
     end
     bid < ask || throw(ArgumentError("Locked or crossed generated book ($bid / $ask) for seed $(cfg["seed"])"))
-    LOBABMSimulator.seed_generated!(book, agents, orders, cfg["seed"];
-                                    groups=opening_groups(cfg, agents))
+    LOBABMSimulator.seed_generated!(book, agents, orders, cfg["seed"]; groups)
 end
 
 """Build fresh state from a resolved preset. Book streams are local to this call."""
@@ -213,7 +227,6 @@ function main(kind, argv)
     if spec.structured
         return structured(spec)
     end
-    check_scheduled_groups(spec.config)
     isfile(joinpath(spec.dir, "metadata.toml")) &&
         throw(ArgumentError("Refusing to overwrite a structured directory with --dir"))
     result = simulate(setup(spec.config))

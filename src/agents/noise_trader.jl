@@ -2,7 +2,7 @@
     NoiseTrader(id, limit_rate, market_rate, cancel_rate, sigma, size, size_sigma, [budget])
 
 Create a Noise Trader agent with given parameters and an empty dictionary of orders.
-An optional trailing `Budget` enables funded setup and direct exchange operations only.
+A trailing `Budget` funds each proposal from this owner’s free assets. Omit it for unrestricted trading.
 """
 function NoiseTrader(
     id::T,
@@ -34,7 +34,6 @@ Initiate NoiseTrader "agent" on the "book", for simulation with "params".
 """
 function initiate!(agent::NoiseTrader, book::Book, params::Dict,
                    streams::NamedTuple=standalone_streams(agent))
-    check_scheduled(agent)
     mrkt_msg = Dict{String, Union{String, Int64, Float64, Bool}}()
     mrkt_msg["recipient"] = agent.id
     mrkt_msg["book"] = book.symbol
@@ -68,7 +67,7 @@ Activate an agent, trade or cancel an existing trade and send a new message.
 function action!(agent::NoiseTrader, book::Book, agents::Dict{Int64, Agent},
                  params::Dict, simulation::Dict, msg::Dict,
                  streams::NamedTuple=standalone_streams(agent), inputs=nothing)
-    check_scheduled(agent)
+    check_actor(agents, agent)
     # initialise new messages
     msgs = Vector{Dict}()
     
@@ -79,8 +78,7 @@ function action!(agent::NoiseTrader, book::Book, agents::Dict{Int64, Agent},
         order_size = round(Int64, max(1, size_z * agent.size_sigma + agent.size))
         side = rand(streams.market_marks, Bool)
         order = MarketOrder(order_size, side, id, agent.id, book.symbol)
-        matching_msgs = pass_order!(book, order, agents, simulation, params)
-        append!(msgs, matching_msgs)
+        propose!(msgs, book, order, agents, simulation, params)
 
         renewal = self_msg(msg, agent.market_rate, streams.market_clock)
         observe_attempt(inputs, agent, msg, renewal, (size_z, side))
@@ -97,8 +95,7 @@ function action!(agent::NoiseTrader, book::Book, agents::Dict{Int64, Agent},
         side = rand(streams.limit_marks, Bool)
         order = LimitOrder(book, price, order_size, side, id, agent.id;
                            context=(simulation, params))
-        matching_msgs = pass_order!(book, order, agents, simulation, params)
-        append!(msgs, matching_msgs)
+        propose!(msgs, book, order, agents, simulation, params)
 
         renewal = self_msg(msg, agent.limit_rate, streams.limit_clock)
         observe_attempt(inputs, agent, msg, renewal, (size_z, price_z, side))
@@ -112,7 +109,7 @@ function action!(agent::NoiseTrader, book::Book, agents::Dict{Int64, Agent},
         renewal = self_msg(msg, agent.cancel_rate, streams.cancel_clock)
         observe_attempt(inputs, agent, msg, renewal, ())
     elseif msg["action"] == "UPDATE_ORDER"
-        # that is the only case when noise trader does not send a new message
+        settle_update!(book, agent, msg)
         return msgs
     else
         throw(error("Unknown action for a Noise Trader."))

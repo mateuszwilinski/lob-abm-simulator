@@ -12,8 +12,7 @@ function main(io)
     maker["funding"] = "individual"
     maker["money"], maker["shares"] = 250.0, 3
 
-    # Funded makers support setup and direct exchange operations in 1.4d-I.
-    # Automatic ladder trading must wait for 1.4d-II.
+    # Submit directly to inspect the passive credit before and after delivery.
     (; book, agents, params) = Experiments.setup(cfg)
     @assert account_state(book, 2) === nothing
     sim = Dict("current_time" => 1)

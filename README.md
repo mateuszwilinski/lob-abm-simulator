@@ -174,7 +174,7 @@ result = run_simulation(agents, book, messages, params)
 For reproducible comparisons, keep the same Julia version, manifest,
 population and enumeration, parameters, initial conditions, seed and
 fundamental path. Match by **trader ID, action family and attempt number**.
-Changing graph or scheduler preserves source clocks and raw innovations.
+Changing graph, scheduler or funding preserves source clocks and raw innovations.
 This includes suppressed orders, failed spread tests and cancellation
 attempts with no live orders. A chartist or fundamentalist draws signal and
 latent size on every market attempt. A skipped signal creates no order.
@@ -321,7 +321,7 @@ unrestricted, including in the classification preset.
 
 | Effective funding | Required endowment | Scheduled trading |
 | --- | --- | --- |
-| `"individual"` | `money` (finite nonnegative Float64) and `shares` (nonnegative Int) | NetTrader only until 1.4d-II |
+| `"individual"` | `money` (finite nonnegative Float64) and `shares` (nonnegative Int) | All six strategies |
 | `"unrestricted"` | Omit both fields | All six strategies |
 
 For example, to run an unrestricted network, remove `money` and `shares`
@@ -333,8 +333,8 @@ until any `--agents` override. Validation includes zero-count groups.
 
 For direct use, pass `nothing` as NetTrader's final argument to trade without
 constraints. The other five constructors accept an optional trailing
-`Budget`. For example, the following group supports `Experiments.setup` and
-direct exchange operations. These values are illustrative.
+`Budget`. For example, each of the two makers below starts with
+500,000 cash and 5,000 shares. These values are illustrative.
 
 ```toml
 [[groups]]
@@ -349,11 +349,20 @@ money = 500000.0
 shares = 5000
 ```
 
-**Until 1.4d-II**, an actual individually funded maker, taker, chartist,
-fundamentalist or noise trader blocks scheduled runs. Both drivers reject
-such a run before writing output. The low-level simulator and the five
-handlers also refuse it. A zero-count group alone poses no restriction.
-See [funded setup](examples/funded_setup.jl) for a runnable direct example.
+[This short market](examples/scheduled_funding.toml) runs all five heterogeneous
+strategies, with one unrestricted chartist group and another using individual
+accounts. It saves events and three levels per side. Run it twice from the
+repository root to verify strict replay in a fresh directory.
+
+```sh
+work=$(mktemp -d)
+julia --startup-file=no --project=. experiments/run_simple_abm.jl --config examples/scheduled_funding.toml --run-dir "$work/mixed"
+julia --startup-file=no --project=. experiments/run_simple_abm.jl --replay "$work/mixed" --run-dir "$work/replay"
+```
+
+See [funded setup](examples/funded_setup.jl) for a direct exchange example.
+Zero initial cash or inventory is a real constraint. Unrestricted trading
+allows sales without inventory, including in the classification preset.
 
 Each funded owner receives the **full configured endowment**. The exchange
 binds each supplied `Budget(shares::Int, money::Float64)` to one owner on
@@ -375,10 +384,10 @@ runs through 1.4b-II pooled resources by group. The 1.4b-II exchange also
 added opening commitments to wealth. Both aggregate resources and trading
 activity can therefore change for the same configuration.
 
-An individually funded NetTrader can downsize or skip an attempt. An
-unrestricted one submits the full demand. With no asks a funded market buy
+For every strategy, the exchange sizes each proposed order against the
+owner’s free resources. Unrestricted traders submit the full demand. With no asks a funded market buy
 has zero capacity even with ample cash. An unrestricted buy can expire in
-full and still trigger the existing propagation rule. An entirely unrestricted
+full and still trigger the existing NetTrader propagation rule. An entirely unrestricted
 book has no ledger. In the following rules only funded sides are constrained.
 Direct `pass_order!` requires full funding and rejects an oversized request
 before trading. A buy uses free cash at passive prices in execution order,
@@ -386,6 +395,25 @@ including self-fills. A limit remainder reserves its limit value. Market buys
 also require ask depth. A sale requires free shares and a market sale can
 expire without bids. A cancellation or size reduction releases just the
 removed commitment. A mixed trade accounts for each constrained side.
+
+A **suppressed proposal** has zero funded quantity. It leaves a gap in
+strategy IDs and generates no submission, expiry, snapshot or passive reply.
+The strategy clock still renews. An accepted order can execute in full or
+receive no fills. The submission row records its remaining quantity. Add
+preceding executions linked by `cross_order` to recover the accepted size.
+
+- Chartists and fundamentalists cancel inconsistent orders using the raw
+  forecast before funding a replacement. Cancellations stand even when
+  funding fails. Each accepted limit gets one expiry, harmless if already
+  gone. A failed market signal consumes both innovations without allocating
+  an ID or cancelling anything.
+- Makers cancel the old ladder, fix both anchors and work nearest first,
+  ask then bid at each level. Each quote uses the latest free balances.
+  Suppression leaves later levels eligible. All passive credits wait until
+  the complete refresh returns, including those from self-trades.
+- A taker schedules its entire plan without reserving assets. Each child
+  uses the resources and depth available at its own time. Unfilled or
+  unfunded units never carry into the next child.
 
 A funded aggressor pays and receives assets immediately. A funded passive
 owner receives an outstanding credit for each fill. Return all genuine replies
@@ -461,7 +489,10 @@ Previously locked runs may therefore produce different histories.
 
 After price repair the exchange assigns complete orders before publishing
 the book. Replacements must belong to the original **full group label**,
-even when two groups have identical parameters. The simple sampler keeps
+even when two groups have identical parameters. Setup checks owner IDs,
+strategy types and funding against the final configured ranges, including
+possible recipients that were never sampled. Failure publishes no part of
+the opening batch. The simple sampler keeps
 its `init_owners` filter. Makers and takers never receive generated openings.
 Manual `seed_order!` and `adopt_book!` require the specified owner to fund
 its own orders where applicable and never redirect an order.

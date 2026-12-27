@@ -121,25 +121,32 @@
             @test only(E.resolve(:net, ["--config", path]).config["groups"])["shares"] === typemax(Int)
         end
 
-        @testset "Scheduled trading preflight" begin
+        @testset "Scheduling with each strategy individually funded" begin
             for g in simple["groups"]
                 cfg = deepcopy(simple)
                 individual!(only(filter(x -> x["label"] == g["label"], cfg["groups"])))
                 E.save_toml(path, cfg)
-                # Building the metadata requires no execution or completion record.
                 spec = E.resolve(:simple, ["--config", path])
                 meta = E.run_metadata(spec)
                 @test meta["status"] == "running"
                 @test E.check_funding_metadata(cfg, meta) === nothing
                 @test length(E.setup(spec.config).book.ledger.accounts) == 2
-                for flag in ("--dir", "--run-dir")
-                    dest = joinpath(tmp, "absent", "pending")
-                    @test_throws g["label"] SimpleABM.main(["--config", path, flag, dest])
-                    @test !ispath(dirname(dest))
-                end
+                legacy = joinpath(tmp, g["label"], "legacy")
+                rundir = joinpath(tmp, g["label"], "run")
+                result = SimpleABM.main(["--config", path, "--dir", legacy])
+                scheduled = SimpleABM.main(["--config", path, "--run-dir", rundir])
+                @test result["current_time"] == scheduled["current_time"] == cfg["end_time"]
+                @test !isempty(result["events"]) && isequal(result["events"], scheduled["events"])
+                @test output_bytes(legacy) == output_bytes(rundir)
+                @test E.read_settings(joinpath(rundir, "metadata.toml"))["status"] == "complete"
             end
         end
 
+        mixed = E.read_settings(joinpath(@__DIR__, "..", "examples", "scheduled_funding.toml"))
+        funded = deepcopy(mixed)
+        for g in funded["groups"]
+            individual!(g; money=500.0, shares=5)
+        end
         @testset "Explicit policies and strict replay" begin
             individual = deepcopy(net)
             only(individual["groups"])["funding"] = "individual"
@@ -151,10 +158,12 @@
                   ("net-funded", NetABM.main, individual, String[]),
                   ("net-free", NetABM.main, free, String[]),
                   ("simple-free", SimpleABM.main, unbounded, String[]),
+                  ("simple-funded", SimpleABM.main, funded, String[]),
+                  ("simple-mixed", SimpleABM.main, mixed, String[]),
                   ("zero-count", SimpleABM.main, zero, ["--mm1", "0", "--chart1", "3"]))
                 E.save_toml(path, cfg)
                 src, dst = joinpath(tmp, name), joinpath(tmp, "$name-copy")
-                driver(["--config", path, extra..., "--run-dir", src])
+                result = driver(["--config", path, extra..., "--run-dir", src])
                 saved = E.read_settings(joinpath(src, "config.toml"))
                 record = joinpath(src, "metadata.toml")
                 meta = E.read_settings(record)
@@ -181,13 +190,49 @@
                     @test [(g["first_id"], g["last_id"]) for g in m] == [(1,0), (1,2), (3,4), (5,7), (8,9)]
                     @test !haskey(last(saved["groups"]), "funding")
                     @test first(saved["groups"])["funding"] == "individual"
-                    # The replay entry itself checks actual counts before publishing anything.
-                    spec = E.resolve(:simple, ["--replay", src, "--run-dir", dst])
-                    first(spec.config["groups"])["count"] = 1
-                    @test_throws "1.4d-II" E.structured(spec)
-                    @test !ispath(dst)
+                elseif cfg === funded || cfg === mixed
+                    # Check real submissions, including both chartist groups.
+                    ids = Set(e.agent_id for e in result["events"] if e.type in (0, 1))
+                    for row in E.group_map(saved["groups"])
+                        @test any(in(ids), row["first_id"]:row["last_id"])
+                    end
+                    @test any(e -> e.type == 4, result["events"])
+                    @test length(result["snapshots"]) == length(result["events"])
+                    legacy = joinpath(tmp, "$name-legacy")
+                    driver(["--config", path, "--dir", legacy])
+                    @test output_bytes(legacy) == output_bytes(src)
                 end
                 args = ["--replay", src, "--run-dir", dst]
+                # Mutating a resolved replay must fail even if the group is
+                # inactive and its policy would not affect any CSV.
+                spec = E.resolve(Symbol(cfg["family"]), args)
+                first(spec.config["groups"])["count"] += 1
+                @test_throws "Resolved replay configuration" E.structured(spec)
+                @test !ispath(dst)
+                if cfg === zero
+                    for edit in (g -> delete!(g, "funding"), g -> g["money"] = 1.0,
+                                 g -> g["shares"] = false, g -> g["label"] = "MarketMaker(2)")
+                        changed = E.resolve(:simple, args)
+                        edit(first(changed.config["groups"]))
+                        @test_throws "Resolved replay configuration" E.structured(changed)
+                        @test !ispath(dst)
+                    end
+                    # The same count override is valid for --config. The now
+                    # active maker has no assets and must submit nothing.
+                    override = joinpath(tmp, "activated")
+                    edited = driver(["--config", joinpath(src, "config.toml"), "--mm1", "1",
+                                     "--run-dir", override])
+                    info = E.read_settings(joinpath(override, "metadata.toml"))
+                    @test info["group_funding"]["groups"]["MarketMaker(1)"]["count"] == 1
+                    @test edited["last_id"] > saved["init_volume"] + 1
+                    @test all(e -> e.agent_id != 1 && e.cross_agent != 1, edited["events"])
+                elseif cfg === individual
+                    # A different graph path with identical bytes is still an override.
+                    spec = E.resolve(:net, args)
+                    spec.config["net"] = graph
+                    @test_throws "Resolved replay configuration" E.structured(spec)
+                    @test !ispath(dst)
+                end
                 label = first(saved["groups"])["label"]
                 function reject(edit)
                     bad = deepcopy(meta)
@@ -202,19 +247,41 @@
                 reject(x -> x["group_funding"]["groups"]["surplus"] = rows[label])
                 reject(x -> x["group_funding"]["groups"][label]["funding"] = true)
                 reject(x -> x["group_funding"]["groups"][label]["count"] = Float64(rows[label]["count"]))
+                reject(x -> x["group_funding"]["groups"][label]["count"] += 1)
                 reject(x -> x["network_funding"] = cfg === individual ?
                     "unrestricted-network-v1" : "individual-funded-openings-v1")
                 if cfg === zero
                     reject(x -> x["group_funding"]["groups"][label]["shares"] = false)
                     reject(x -> x["group_funding"]["groups"][label]["money"] = 0)
+                    reject(x -> x["group_funding"]["groups"][label]["money"] = 1.0)
                 end
                 E.save_toml(record, meta)
                 driver(args)
                 @test output_bytes(src) == output_bytes(dst)
-                @test E.read_settings(joinpath(dst, "metadata.toml"))["group_funding"] == policy
+                @test read(joinpath(src, "groups.toml")) == read(joinpath(dst, "groups.toml"))
+                replayed = E.read_settings(joinpath(dst, "metadata.toml"))
+                @test replayed["status"] == "complete" && replayed["replay"]["outcome"] == "matched"
+                for key in ("seed", "scheduler", "model_rng", "group_funding", "network_funding")
+                    @test E.same_setting(get(replayed, key, nothing), get(meta, key, nothing))
+                end
             end
             @test !E.same_setting(Dict("nested" => [[false]]), Dict("nested" => [[0]]))
             @test !E.same_setting([Dict("value" => 1.0)], [Dict("value" => 1)])
+        end
+
+        @testset "Infeasible individual setup leaves a failed record" begin
+            impossible = deepcopy(funded)
+            for g in impossible["groups"]
+                individual!(g; money=0.0, shares=0)
+            end
+            E.save_toml(path, impossible)
+            dest = joinpath(tmp, "insufficient")
+            @test_throws "aggregate insufficiency" SimpleABM.main(["--config", path, "--run-dir", dest])
+            failure = E.read_settings(joinpath(dest, "metadata.toml"))
+            @test failure["status"] == "failed"
+            @test occursin("aggregate insufficiency", failure["error"])
+            @test E.check_funding_metadata(impossible, failure) === nothing
+            @test isempty(output_bytes(dest))
         end
     end
 end

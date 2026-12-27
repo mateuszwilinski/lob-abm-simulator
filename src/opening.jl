@@ -40,25 +40,38 @@ function opening_reserve!(ledger::Ledger, o)
         opening_error(o, amount, "available=$(available(a, o.is_bid))")
 end
 
-# Only needed on a deferral. The caller supplies complete, sampler-eligible
-# groups in configuration order. Never infer membership from account values.
+# Direct generators can supply a sparse registry. Check every declared
+# recipient, even if the sampled owners turn out to need no help.
+function check_opening_members(agents, groups)
+    groups === nothing && return
+    groups isa AbstractVector || throw(ArgumentError("Invalid opening groups"))
+    for group in groups
+        group isa Pair && first(group) isa String && !isempty(first(group)) &&
+            last(group) isa AbstractVector || throw(ArgumentError("Invalid opening group"))
+        label = first(group)
+        family = Symbol(first(split(label, '(')))
+        for id in last(group)
+            owner = get(agents, id, nothing)
+            id isa Int && owner isa Union{NetTrader,NoiseTrader,Chartist,Fundamentalist} &&
+                nameof(typeof(owner)) === family ||
+                throw(ArgumentError("Invalid opening group membership for owner $id in $label"))
+        end
+    end
+end
+
+# Build the full-label lookup only on a deferral. The caller supplies
+# complete sampler-eligible groups in configuration order.
 function opening_groups(l, groups, orders)
-    groups isa AbstractVector || throw(ArgumentError("Missing opening group provenance"))
+    groups === nothing && throw(ArgumentError("Missing opening group provenance"))
     labels = Set{String}()
     owner_group = Dict{Int,Int}()
     members = Vector{Int}[]
-    for (i, group) in enumerate(groups)
-        group isa Pair && first(group) isa String && !isempty(first(group)) &&
-            last(group) isa AbstractVector && !(first(group) in labels) ||
-            throw(ArgumentError("Invalid or duplicate opening group"))
-        push!(labels, first(group))
+    for (i, (label, owners)) in enumerate(groups)
+        label in labels && throw(ArgumentError("Duplicate opening group $label"))
+        push!(labels, label)
         ids = Int[]
-        for id in last(group)
-            id isa Int && haskey(l.owners,id) && !haskey(owner_group,id) ||
-                throw(ArgumentError("Invalid opening group membership for owner $id"))
-            owner = l.owners[id]
-            owner isa Union{MarketMaker,MarketTaker} &&
-                throw(ArgumentError("Ineligible opening owner $id in group $(first(group))"))
+        for id in owners
+            haskey(owner_group, id) && throw(ArgumentError("Duplicate opening group membership for owner $id"))
             owner_group[id] = i
             haskey(l.accounts,id) && push!(ids, id)
         end
@@ -125,6 +138,7 @@ end
 function seed_generated!(book::Book, agents::Dict{Int,Agent}, orders::Vector, seed; groups=nothing)
     book.seeding || throw(ArgumentError("Seeding is closed for this book"))
     binding = prepare_empty(book, agents)
+    check_opening_members(agents, groups)
     best_bid, best_ask = -Inf, Inf
     previous = 0
     for o in orders
