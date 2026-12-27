@@ -52,6 +52,15 @@ For a single trade, run `julia --project=. examples/direct_settlement.jl`.
 It shows how to fund an opening ask, settle a passive credit and cancel
 the buyer's remaining bid.
 
+Two more examples print small accounting traces and accept an optional CSV
+destination. The first runs the network handler with and without a budget.
+The second sets up a heterogeneous population and uses direct settlement.
+
+```sh
+julia --project=. examples/unrestricted_network.jl
+julia --project=. examples/funded_setup.jl
+```
+
 The four original examples build on the same six resting orders. They accept
 optional positional arguments for the number of agents per family and the
 simulation horizon. The last example always uses two fundamentalists.
@@ -67,7 +76,7 @@ julia --project=. examples/chart_fundamental.jl
 
 | Type | Role |
 | --- | --- |
-| `NetTrader` | Places random orders subject to a budget and can pass trading information to neighbors. |
+| `NetTrader` | Places random orders with optional funding constraints and can pass trading information to neighbors. |
 | `NoiseTrader` | Submits random limit and market orders and cancels resting orders. |
 | `MarketMaker` | Posts and refreshes ladders of quotes on both sides. |
 | `MarketTaker` | Splits a large order into a sequence of smaller market orders. |
@@ -77,7 +86,7 @@ julia --project=. examples/chart_fundamental.jl
 For a custom simulation, build a `Dict{Int, Agent}`, a `Book(symbol, tick_size)`
 and an `EventCalendar()`. Pass these and a parameter dictionary to
 `run_simulation`, as shown in the examples. Construct a fresh book, queue, agents
-and budgets for each independent run. Give each NetTrader its own
+and budgets for each independent run. Give each individually funded trader its own
 [`Budget`](#funding-and-passive-settlement), even for equal endowments.
 
 The direct API uses integer time bounds (`Int`) with
@@ -306,7 +315,47 @@ snapshot in a nonempty buffer is rejected before the order changes the book.
 
 ### Funding and passive settlement
 
-Each NetTrader receives the **full configured endowment**. The exchange
+Each `[[groups]]` table can set `funding` independently. Omission keeps
+network traders individually funded and the five heterogeneous strategies
+unrestricted, including in the classification preset.
+
+| Effective funding | Required endowment | Scheduled trading |
+| --- | --- | --- |
+| `"individual"` | `money` (finite nonnegative Float64) and `shares` (nonnegative Int) | NetTrader only until 1.4d-II |
+| `"unrestricted"` | Omit both fields | All six strategies |
+
+For example, to run an unrestricted network, remove `money` and `shares`
+from the NetTrader group in a copy of a network preset and add
+`funding = "unrestricted"`. Pass that copy with `--config`. A count override
+keeps the policy. For networks, `--setting` replaces the entire group,
+including funding, with the selected preset and keeps the configured count
+until any `--agents` override. Validation includes zero-count groups.
+
+For direct use, pass `nothing` as NetTrader's final argument to trade without
+constraints. The other five constructors accept an optional trailing
+`Budget`. For example, the following group supports `Experiments.setup` and
+direct exchange operations. These values are illustrative.
+
+```toml
+[[groups]]
+label = "MarketMaker(1)"
+count = 2
+rate = 3000.0
+K = 5
+q = 0.25
+size = 5
+funding = "individual"
+money = 500000.0
+shares = 5000
+```
+
+**Until 1.4d-II**, an actual individually funded maker, taker, chartist,
+fundamentalist or noise trader blocks scheduled runs. Both drivers reject
+such a run before writing output. The low-level simulator and the five
+handlers also refuse it. A zero-count group alone poses no restriction.
+See [funded setup](examples/funded_setup.jl) for a runnable direct example.
+
+Each funded owner receives the **full configured endowment**. The exchange
 binds each supplied `Budget(shares::Int, money::Float64)` to one owner on
 one book. Supplying the same mutable object for two IDs or reusing it on
 another book raises `ArgumentError` before binding. Equal amounts are valid.
@@ -326,8 +375,11 @@ runs through 1.4b-II pooled resources by group. The 1.4b-II exchange also
 added opening commitments to wealth. Both aggregate resources and trading
 activity can therefore change for the same configuration.
 
-The exchange constrains NetTraders. The other strategies and classification
-runs remain unrestricted. A NetTrader can downsize or skip an attempt.
+An individually funded NetTrader can downsize or skip an attempt. An
+unrestricted one submits the full demand. With no asks a funded market buy
+has zero capacity even with ample cash. An unrestricted buy can expire in
+full and still trigger the existing propagation rule. An entirely unrestricted
+book has no ledger. In the following rules only funded sides are constrained.
 Direct `pass_order!` requires full funding and rejects an oversized request
 before trading. A buy uses free cash at passive prices in execution order,
 including self-fills. A limit remainder reserves its limit value. Market buys
@@ -335,7 +387,7 @@ also require ask depth. A sale requires free shares and a market sale can
 expire without bids. A cancellation or size reduction releases just the
 removed commitment. A mixed trade accounts for each constrained side.
 
-The aggressor pays and receives assets immediately. The passive
+A funded aggressor pays and receives assets immediately. A funded passive
 owner receives an outstanding credit for each fill. Return all genuine replies
 in order from a simulation handler. The scheduler delivers them at priority
 zero. Outside a simulation, handle the original dictionaries once before
@@ -405,10 +457,14 @@ and tick 0.01, a lock at 100 opens to 99.99 / 100.01. Draw order determines
 FIFO even when levels merge. An impossible repair fails before placement.
 Previously locked runs may therefore produce different histories.
 
-#### Generated network openings
+#### Generated openings
 
 After price repair the exchange assigns complete orders before publishing
-the book.
+the book. Replacements must belong to the original **full group label**,
+even when two groups have identical parameters. The simple sampler keeps
+its `init_owners` filter. Makers and takers never receive generated openings.
+Manual `seed_order!` and `adopt_book!` require the specified owner to fund
+its own orders where applicable and never redirect an order.
 
 1. Visit orders by increasing ID and protect each sampled assignment the
    owner can fund. Defer an unaffordable order without reserving any part of it.
@@ -423,7 +479,10 @@ the book.
    seed produces a trade, event or settlement message.
 
 For each deferred order, shuffle a fresh ascending list of **all**
-constrained owner IDs with Julia 1.12.4's `Random.shuffle!` and
+eligible constrained owner IDs in that group, including those without
+remaining capacity. Sparse IDs work in the private allocator with explicit
+membership. Missing or inconsistent membership on deferral fails setup.
+The shuffle uses Julia 1.12.4's `Random.shuffle!` and
 `Random.Xoshiro(UInt64[0x4c4f424f50454e52, 1, seed, order_id])`.
 The domain word is ASCII `LOBOPENR`. This uses the simulation seed and
 original order ID independently of the model, tie and default RNGs.
@@ -434,8 +493,8 @@ Traders with more spare capacity can receive more excess orders. Protecting
 earlier assignments also means setup can fail even with enough aggregate
 wealth. With two traders holding 10 cash each and bids costing 4, 4, 6, 6
 all sampled for the first, the first two bids stay there. The second trader
-can fund only one of the sixes. Setup reports the failed order and capacity
-and commits no part of the batch. It never repacks protected orders.
+can fund only one of the sixes. Setup reports the failed order, maximum free capacity, demand and starting
+resources within the original group and commits no part of the batch. It never repacks protected orders.
 
 ## Research experiments
 
@@ -577,12 +636,15 @@ CSV matches the recorded digest. A mismatch reports the file and both hashes.
 The saved configuration preserves an omitted tie seed. Metadata records the
 scheduler version, generator, derivation, mode, effective seed, whether it
 was explicit and all six ranks. The separate `model_rng` table records
-the version, generator, seed, derivation and role map version. Network
-metadata also requires `network_funding = "individual-funded-openings-v1"`.
-This identifies individual endowments, owner-funded reserves, and the
-[two-pass assignment and replacement stream](#generated-network-openings).
-Strict replay checks both tables and the applicable marker before creating
-the destination. Use the recorded revision to replay older network runs.
+the version, generator, seed, derivation and role map version.
+Funded networks require `network_funding = "individual-funded-openings-v1"`.
+Unrestricted networks require `"unrestricted-network-v1"`. Whenever any
+group specifies funding, strict replay also requires `group_funding` with
+version `"exact-group-openings-v1"` and all resolved groups, counts and
+applicable endowments, including empty groups. Replay validates these
+records against the saved configuration before creating a destination.
+Implicit 1.4c networks and older unrestricted simple runs can omit
+`group_funding`. Use the recorded revision for historical pooled networks.
 Older presets remain usable with `--config` under the current rules.
 
 **Starting a variation** with `--config results/ring-17/config.toml` allows

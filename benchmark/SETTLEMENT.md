@@ -1,10 +1,18 @@
 # Exchange funding and settlement
 
-Each NetTrader starts with its full configured cash and shares. The exchange
+By default each NetTrader starts with its full configured cash and shares. The exchange
 reserves opening commitments from that owner's free balances and checks every
-submission. Other trader types remain unrestricted. See the
+submission. The default simple and classification populations remain unrestricted. See the
 [direct example](../examples/direct_settlement.jl) and the
-[generated opening policy](../README.md#generated-network-openings).
+[generated opening policy](../README.md#generated-openings).
+
+The D, FIFO and Z audits assume individual network accounts. For
+unrestricted networks use [the controlled example](../examples/unrestricted_network.jl).
+The [funded heterogeneous example](../examples/funded_setup.jl) exercises
+setup and direct settlement only. Scheduled trading by these five strategies
+with budgets is disabled until 1.4d-II. The economic digest skips absent
+budgets so the new optional field has the same representation as an
+unrestricted owner in 1.4c. Exact balances are checked separately.
 
 ## Current checks
 
