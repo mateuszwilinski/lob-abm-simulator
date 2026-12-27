@@ -89,6 +89,26 @@ function check_fields(table, required, context)
     end
 end
 
+"""Resolve the group default without inserting fields into legacy configurations."""
+function group_funding(group)
+    label = group["label"]
+    mode = get(group, "funding", label == "NetTrader" ? "individual" : "unrestricted")
+    mode isa String && mode in ("individual", "unrestricted") ||
+        throw(ArgumentError("$label.funding must be \"individual\" or \"unrestricted\""))
+    return mode
+end
+
+# Temporary 1.4d-I boundary. Direct setup is available for all configurations.
+function check_scheduled_groups(cfg)
+    for group in cfg["groups"]
+        label = group["label"]
+        if group["count"] > 0 && label != "NetTrader" && group_funding(group) == "individual"
+            throw(ArgumentError("Scheduled trading with individual funding for $label requires " *
+                                "1.4d-II. Use Experiments.setup for direct exchange operations."))
+        end
+    end
+end
+
 function validate(cfg, kind)
     network = kind == :net
     fields = Dict{String,Type}(
@@ -144,13 +164,14 @@ function validate(cfg, kind)
         for k in args
             schema[k] = k in ("K", "size", "exit_time", "chunk", "horizon") ? Int : Float64
         end
-        if network
+        haskey(g, "funding") && (schema["funding"] = String)
+        if group_funding(g) == "individual"
             schema["shares"] = Int
             schema["money"] = Float64
         end
         check_fields(g, schema, label)
         for k in keys(schema)
-            k in ("label", "coeff") && continue
+            k in ("label", "coeff", "funding") && continue
             nonnegative = k in ("count", "sigma", "time_sigma", "chunk_sigma", "size_sigma", "shares", "money", "K")
             (nonnegative ? g[k] >= 0 : g[k] > 0) || throw(ArgumentError("Invalid $label.$k = $(g[k])"))
         end
@@ -180,6 +201,16 @@ function read_settings(path)
         end
     end
     native!(cfg, "seed")
+    groups = get(cfg, "groups", nothing)
+    policy = get(cfg, "group_funding", nothing)
+    archived = policy isa Dict ? get(policy, "groups", nothing) : nothing
+    for rows in (groups isa Vector ? groups : (), archived isa Dict ? values(archived) : ())
+        for g in rows
+            g isa Dict || continue
+            native!(g, "shares")
+            native!(g, "count")
+        end
+    end
     model_rng = get(cfg, "model_rng", nothing)
     model_rng isa Dict && native!(model_rng, "seed")
     scheduler = get(cfg, "scheduler", nothing)

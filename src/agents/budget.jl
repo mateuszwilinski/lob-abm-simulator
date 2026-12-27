@@ -12,7 +12,7 @@ end
 """
     Budget(shares, money)
 
-Starting endowment of a NetTrader. A budget belongs to one owner on one book once bound.
+Starting endowment of an individually funded owner. A budget belongs to one owner on one book once bound.
 The read-only properties `shares` and `money` report available inventory and
 a Float64 projection of free cash. Use `account_state(book, id)` for exact
 balances. Changing the endowment is supported only before binding.

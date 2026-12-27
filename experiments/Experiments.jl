@@ -12,10 +12,11 @@ function make_agents(groups)
     for group in groups
         ctor, fields = CONSTRUCTORS[first(split(group["label"], '('))]
         args = map(k -> group[k], fields)
+        funded = group_funding(group) == "individual"
         for _ in 1:group["count"]
             id = length(agents) + 1
-            agents[id] = ctor === NetTrader ?
-                ctor(id, args..., Budget(group["shares"], group["money"])) : ctor(id, args...)
+            budget = funded ? Budget(group["shares"], group["money"]) : nothing
+            agents[id] = ctor(id, args..., budget)
         end
     end
     return agents
@@ -67,6 +68,28 @@ function seed_quotes(orders)
     return bid, ask
 end
 
+# Keep the full label and final ID range. Families only determine eligibility.
+function opening_groups(cfg, agents)
+    groups = get(cfg, "groups", nothing)
+    groups === nothing && return nothing
+    any(g -> g["count"] > 0 && group_funding(g) == "individual", groups) || return nothing
+    eligible = Pair{String,UnitRange{Int}}[]
+    for row in group_map(groups)
+        label = row["label"]
+        ids = row["first_id"]:row["last_id"]
+        if cfg["family"] == "simple"
+            family = first(split(label, '('))
+            family in cfg["init_owners"] || continue
+            # A hand-built registry must agree with the sampler's family filter.
+            ctor, _ = CONSTRUCTORS[family]
+            all(id -> get(agents, id, nothing) isa ctor, ids) ||
+                throw(ArgumentError("Inconsistent opening owner range for $label"))
+        end
+        push!(eligible, label => ids)
+    end
+    return eligible
+end
+
 function fill_book!(book, agents, cfg; draw_price=nothing, inputs=nothing, capture=nothing)
     book.seeding && isempty(book.bids) && isempty(book.asks) ||
         throw(ArgumentError("Generated liquidity requires an empty book during seeding"))
@@ -115,7 +138,7 @@ function fill_book!(book, agents, cfg; draw_price=nothing, inputs=nothing, captu
     end
     bid < ask || throw(ArgumentError("Locked or crossed generated book ($bid / $ask) for seed $(cfg["seed"])"))
     LOBABMSimulator.seed_generated!(book, agents, orders, cfg["seed"];
-                                    reassign=cfg["family"] == "net")
+                                    groups=opening_groups(cfg, agents))
 end
 
 """Build fresh state from a resolved preset. Book streams are local to this call."""
@@ -190,6 +213,7 @@ function main(kind, argv)
     if spec.structured
         return structured(spec)
     end
+    check_scheduled_groups(spec.config)
     isfile(joinpath(spec.dir, "metadata.toml")) &&
         throw(ArgumentError("Refusing to overwrite a structured directory with --dir"))
     result = simulate(setup(spec.config))

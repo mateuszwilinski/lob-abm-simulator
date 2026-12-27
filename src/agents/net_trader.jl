@@ -2,7 +2,8 @@
     NetTrader(id, info_rate, limit_rate, market_rate, cancel_rate, sigma, size, size_sigma, budget)
 
 Create a Net Trader agent with given parameters and both empty dictionary of orders
-and empty vector of neighbors. The agent holds the supplied mutable `Budget` by reference.
+and empty vector of neighbors. Pass a distinct `Budget` by reference for each
+owner, or pass `nothing` explicitly for unrestricted trading.
 """
 function NetTrader(
     id::T,
@@ -13,7 +14,7 @@ function NetTrader(
     sigma::F,
     size::T,
     size_sigma::F,
-    budget::Budget{T, F}
+    budget::Union{Nothing,Budget{T,F}}
     ) where {T <: Integer, F <: Real}
     return NetTrader(
         id,

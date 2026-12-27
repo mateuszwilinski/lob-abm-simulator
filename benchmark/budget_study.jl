@@ -46,6 +46,7 @@ function econ(st)
         for k in fieldnames(typeof(a))
             k === :neighbors && continue # exclude the static graph from dynamic comparisons
             v=getfield(a,k)
+            k === :budget && v === nothing && continue # same state as 1.4c without a budget field
             val=k===:orders ? [(i,S.order_state(o)) for (i,o) in v] :
                 k===:budget ? (v.money,v.shares) : v
             print(io,' ',k,'=',repr(val))
