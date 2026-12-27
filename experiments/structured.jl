@@ -97,6 +97,20 @@ function check_funding_metadata(cfg, meta)
     return nothing
 end
 
+# Hash and parse the same bytes. Even a re-signed file must describe the
+# original ordered groups, including the empty ranges and numbered labels.
+function check_group_map(src, cfg, digest)
+    path = joinpath(src, "groups.toml")
+    isfile(path) && !islink(path) ||
+        throw(ArgumentError("Strict replay requires a regular groups.toml at $src"))
+    bytes = read(path)
+    check_digest(path, digest, bytes2hex(sha256(bytes)))
+    saved = TOML.tryparse(String(bytes))
+    saved isa Dict || throw(ArgumentError("Invalid TOML in $path"))
+    same_setting(saved, Dict("groups" => group_map(cfg["groups"]))) ||
+        throw(ArgumentError("Archived groups.toml differs from the verified configuration"))
+end
+
 """Verify archived inputs and any retained outputs before creating the destination."""
 function replay_inputs(src, dir, cfg, meta)
     revision = get(meta, "revision", "unknown")
@@ -108,6 +122,8 @@ function replay_inputs(src, dir, cfg, meta)
         throw(ArgumentError("Missing or incompatible model RNG metadata. Replay with the recorded revision $revision."))
     end
     check_funding_metadata(cfg, meta)
+    groups_digest = recorded_digest(meta, "groups.toml")
+    check_group_map(src, cfg, groups_digest)
 
     # A nested destination would modify the source, even through a symlink.
     parent = dirname(dir)
@@ -138,6 +154,7 @@ function replay_inputs(src, dir, cfg, meta)
     end
     return Dict{String,Any}("source_run" => src, "source_revision" => revision,
                             "config_sha256" => recorded_digest(meta, "config.toml"),
+                            "groups_sha256" => groups_digest,
                             "expected_sha256" => hashes, "outcome" => "running")
 end
 
@@ -166,13 +183,17 @@ end
 # resolve returns editable dictionaries. Only strict replay forbids edits after
 # resolution, including changes to empty groups that may leave CSVs identical.
 function check_replay_config(spec)
-    check_digest(spec.source, spec.replay["config_sha256"], checksum(spec.source))
+    meta = saved_metadata(spec.source)
+    check_digest(spec.source, spec.replay["config_sha256"], recorded_digest(meta, "config.toml"))
     archived = read_settings(spec.source)
     if haskey(archived, "net")
         archived["net"] = normpath(dirname(spec.source), archived["net"])
     end
     same_setting(spec.config, archived) ||
         throw(ArgumentError("Resolved replay configuration differs from the verified archive"))
+    digest = recorded_digest(meta, "groups.toml")
+    check_digest("groups.toml", spec.replay["groups_sha256"], digest)
+    check_group_map(dirname(spec.source), archived, digest)
 end
 
 """Create an exclusive run directory. The completion record is written last."""
