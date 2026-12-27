@@ -618,6 +618,96 @@
         @test balances(g,1) == (100,0,0,1,0,0)
     end
 
+    @testset "Only the executable prefix can import assets" for tick in (0.01, 0.0)
+        top = typemax(Int)
+        # One reserved share and one pending share must both count. Start
+        # the later sweep at an unrestricted pair and revisit the same
+        # funded buyer across levels, with a second FIFO lot in between.
+        f = venue((top-2,20.), nothing, nothing; tick, policy=:increasing)
+        send(f,request(1,1,false,1,5.))
+        send(f,request(2,1,true,1,4.))
+        pending = only(send(f,request(3,3,false,1)))
+        for (i,who,p) in ((4,2,3.), (5,1,2.), (6,2,2.), (7,1,1.))
+            send(f,request(i,who,true,1,p))
+        end
+        @test balances(f,1) == (13,top-3,3,1,0,1)
+        sweep = request(8,3,false,4)
+        rejects(f,sweep,OverflowError) do
+            funded(f,sweep)
+        end
+        # At limit 2 the fourth unit rests. This request reuses the ID.
+        replies = send(f,request(8,3,false,4,2.))
+        @test [m["order_id"] for m in replies] == [4,5,6]
+        @test get_size(f.agents[3].orders[8]) == 1
+        @test balances(f,1) == (13,top-3,1,1,0,2)
+        @test pending_credits(f.book) == 2
+        settle(f,pending)
+        foreach(m -> settle(f,m),replies)
+        @test pending_credits(f.book) == 0
+        rejects(() -> settle(f,pending),f)
+        cancel(f,f.agents[1].orders[1])
+        @test balances(f,1) == (13,top,1,0,0,0)
+
+        # A self-fill conserves shares but cannot hide a later inflow.
+        # With three cash the last unit is unaffordable, with six it overflows.
+        for cash in (3.,6.)
+            g = venue((top-1,cash), nothing; tick)
+            for i in 1:3
+                send(g,request(i,i==1 ? 1 : 2,false,1,Float64(i)))
+            end
+            buy = request(4,1,true,3)
+            if cash == 6.
+                rejects(g,buy,OverflowError) do
+                    send(g,buy)
+                end
+                buy = request(4,1,true,2)
+            else
+                rejects(() -> send(g,buy),g,buy)
+            end
+            replies = funded(g,buy)
+            @test [m["order_id"] for m in replies] == [1,2]
+            @test balances(g,1) == (cash-3,top,0,0,1,0)
+            foreach(m -> settle(g,m),replies)
+            @test balances(g,1) == (cash-2,top,0,0,0,0)
+            @test g.book.best_ask == 3.
+        end
+    end
+
+    @testset "Mixed seller at the monetary boundary" begin
+        # With scale 10^38 the largest whole-cent balance is 1.70.
+        # A prior bid remains refundable while the seller exports shares.
+        for passive in (true,false)
+            f = venue((3,1.65),(0,1e-38),nothing)
+            send(f,request(1,1,true,1,0.01))
+            if passive
+                send(f,request(2,1,false,1,0.02))
+                send(f,request(3,1,false,2,0.03))
+            else
+                send(f,request(2,3,true,1,0.03))
+                send(f,request(3,3,true,2,0.02))
+            end
+            who = passive ? 3 : 1
+            o = request(4,who,passive,3)
+            rejects(f,o,OverflowError) do
+                send(f,o)
+            end
+            replies = send(f,request(4,who,passive,2))
+            @test [m["order_size"] for m in replies] == [0,1]
+            @test pending_credits(f.book) == (passive ? 2 : 0)
+            foreach(m -> settle(f,m),replies)
+            cancel(f,f.agents[1].orders[1])
+            @test balances(f,1) == (17//10,passive ? 0 : 1,0,passive ? 1 : 0,0,0)
+        end
+
+        # No fixed monetary ceiling on the binary path.
+        f = venue((2,0x1p64),nothing; tick=0.)
+        send(f,request(1,1,false,2,0.25))
+        msg = only(send(f,request(2,2,true,2)))
+        @test balances(f,1) == (big(2)^64,0,0,0,1//2,0)
+        settle(f,msg)
+        @test balances(f,1) == (big(2)^64 + 1//2,0,0,0,0,0)
+    end
+
     @testset "Passive sale at the terminal timestamp" begin
         # A buyer pays the seller, who can then spend the proceeds at T.
         # Distinct decision priorities remove any dependence on legacy ties.
