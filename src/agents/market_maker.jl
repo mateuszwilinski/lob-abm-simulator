@@ -1,14 +1,16 @@
 """
-    MarketMaker(id, rate, K, q, size)
+    MarketMaker(id, rate, K, q, size, [budget])
 
 Create a Market Maker agent with given parameters and an empty dictionary of orders.
+An optional trailing `Budget` enables funded setup and direct exchange operations only.
 """
 function MarketMaker(
     id::T,
     rate::F,
     K::T,
     q::F,
-    size::T
+    size::T,
+    budget::Union{Nothing,Budget{Int,F}}=nothing
     ) where {T <: Integer, F <: Real}
     return MarketMaker(
         id,
@@ -16,7 +18,8 @@ function MarketMaker(
         rate,
         K,
         q,
-        size
+        size,
+        budget
         )
 end
 
@@ -27,6 +30,7 @@ Initiate MarketMaker "agent" on the "book", for simulation with "params".
 """
 function initiate!(agent::MarketMaker, book::Book, params::Dict,
                    streams::NamedTuple=standalone_streams(agent))
+    check_scheduled(agent)
     msg = Dict{String, Union{String, Int64, Float64, Bool}}()
     msg["recipient"] = agent.id
     msg["book"] = book.symbol
@@ -49,6 +53,7 @@ Activate an agent, trade or cancel an existing trade and send a new message.
 function action!(agent::MarketMaker, book::Book, agents::Dict{Int64, Agent},
                  params::Dict, simulation::Dict, msg::Dict,
                  streams::NamedTuple=standalone_streams(agent), inputs=nothing)
+    check_scheduled(agent)
     # initialise new messages
     msgs = Vector{Dict}()
     

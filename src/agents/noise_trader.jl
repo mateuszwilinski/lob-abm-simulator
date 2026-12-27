@@ -1,7 +1,8 @@
 """
-    NoiseTrader(id, limit_rate, market_rate, cancel_rate, sigma, size, size_sigma)
+    NoiseTrader(id, limit_rate, market_rate, cancel_rate, sigma, size, size_sigma, [budget])
 
 Create a Noise Trader agent with given parameters and an empty dictionary of orders.
+An optional trailing `Budget` enables funded setup and direct exchange operations only.
 """
 function NoiseTrader(
     id::T,
@@ -10,7 +11,8 @@ function NoiseTrader(
     cancel_rate::F,
     sigma::F,
     size::T,
-    size_sigma::F
+    size_sigma::F,
+    budget::Union{Nothing,Budget{Int,F}}=nothing
     ) where {T <: Integer, F <: Real}
     return NoiseTrader(
         id,
@@ -20,7 +22,8 @@ function NoiseTrader(
         cancel_rate,
         sigma,
         size,
-        size_sigma
+        size_sigma,
+        budget
         )
 end
 
@@ -31,6 +34,7 @@ Initiate NoiseTrader "agent" on the "book", for simulation with "params".
 """
 function initiate!(agent::NoiseTrader, book::Book, params::Dict,
                    streams::NamedTuple=standalone_streams(agent))
+    check_scheduled(agent)
     mrkt_msg = Dict{String, Union{String, Int64, Float64, Bool}}()
     mrkt_msg["recipient"] = agent.id
     mrkt_msg["book"] = book.symbol
@@ -64,6 +68,7 @@ Activate an agent, trade or cancel an existing trade and send a new message.
 function action!(agent::NoiseTrader, book::Book, agents::Dict{Int64, Agent},
                  params::Dict, simulation::Dict, msg::Dict,
                  streams::NamedTuple=standalone_streams(agent), inputs=nothing)
+    check_scheduled(agent)
     # initialise new messages
     msgs = Vector{Dict}()
     

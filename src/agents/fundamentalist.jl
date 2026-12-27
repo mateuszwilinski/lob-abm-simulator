@@ -1,7 +1,8 @@
 """
-    Fundamentalist(id, limit_rate, market_rate, coeff, sigma, horizon, size, size_sigma)
+    Fundamentalist(id, limit_rate, market_rate, coeff, sigma, horizon, size, size_sigma, [budget])
 
 Create a Fundamentalist agent with given parameters and an empty dictionary of orders.
+An optional trailing `Budget` enables funded setup and direct exchange operations only.
 """
 function Fundamentalist(
     id::T,
@@ -11,7 +12,8 @@ function Fundamentalist(
     sigma::F,
     horizon::T,
     size::T,
-    size_sigma::F
+    size_sigma::F,
+    budget::Union{Nothing,Budget{Int,F}}=nothing
     ) where {T <: Integer, F <: Real}
     return Fundamentalist(
         id,
@@ -22,7 +24,8 @@ function Fundamentalist(
         sigma,
         horizon,
         size,
-        size_sigma
+        size_sigma,
+        budget
         )
 end
  
@@ -33,6 +36,7 @@ Initiate NoiseTrader "agent" on the "book", for simulation with "params".
 """
 function initiate!(agent::Fundamentalist, book::Book, params::Dict,
                    streams::NamedTuple=standalone_streams(agent))
+    check_scheduled(agent)
     lmt_msg = Dict{String, Union{String, Int64, Float64, Bool}}()
     lmt_msg["recipient"] = agent.id
     lmt_msg["book"] = book.symbol
@@ -65,6 +69,7 @@ Activate an agent, trade or cancel an existing trade and send a new message.
 function action!(agent::Fundamentalist, book::Book, agents::Dict{Int64, Agent},
                  params::Dict, simulation::Dict, msg::Dict,
                  streams::NamedTuple=standalone_streams(agent), inputs=nothing)
+    check_scheduled(agent)
     # initialise new messages
     msgs = Vector{Dict}()
     

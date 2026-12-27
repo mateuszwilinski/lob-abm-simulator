@@ -1,11 +1,11 @@
 # Build and validate an unpublished ledger. Binding to the actual Budget
 # objects happens only after the entire setup or first request is valid.
 function prepare_ledger(book, agents)
-    any(a -> a isa NetTrader, values(agents)) || return nothing
+    any(a -> declared_budget(a) !== nothing, values(agents)) || return nothing
     budgets = IdDict{Budget{Int,Float64},Int}()
     for (id, a) in agents
-        a isa NetTrader || continue
-        b = a.budget
+        b = declared_budget(a)
+        b === nothing && continue
         b isa Budget{Int,Float64} || throw(ArgumentError("Expected Int shares and Float64 cash"))
         b.account === nothing || throw(ArgumentError("Budget already bound to another book"))
         valid_quantity(b.shares)
@@ -41,26 +41,33 @@ end
 publish_accounts!(::Nothing) = nothing
 function publish_accounts!(ledger::Ledger)
     for (id,account) in ledger.accounts
-        setfield!((ledger.owners[id]::NetTrader).budget, :account, account)
+        setfield!(declared_budget(ledger.owners[id]), :account, account)
     end
 end
 
 # The registry is caller-owned. Remember the original owner independently,
 # so replacing it, even with an agent sharing its order map, cannot redirect funds.
 @inline function check_binding(l, agent, id)
+    b = declared_budget(agent)
     if l === nothing
-        agent isa NetTrader && throw(ArgumentError("Unregistered constrained owner $id"))
+        b === nothing || throw(ArgumentError("Unregistered constrained owner $id"))
         return
     end
     get(l.owners, id, nothing) === agent || throw(ArgumentError("Changed owner for $id"))
-    if agent isa NetTrader
-        agent.budget.account === l.accounts[id] || throw(ArgumentError("Changed budget for $id"))
+    a = get(l.accounts, id, nothing)
+    if b === nothing
+        a === nothing || throw(ArgumentError("Unexpected account for $id"))
+    else
+        a !== nothing && b.account === a || throw(ArgumentError("Changed budget for $id"))
     end
 end
 
 """Return exact free, reserved and pending assets by value, or nothing for an unrestricted owner."""
 function account_state(book::Book, id::Int)
     l = book.ledger
+    book.registry === nothing && return nothing
+    agent = get(book.registry, id, nothing)
+    check_binding(l, agent, id)
     l === nothing && return nothing
     a = get(l.accounts, id, nothing)
     a === nothing && return nothing
@@ -185,7 +192,7 @@ to the scheduler instead. Never mutate an outstanding message.
 function settle_update!(book::Book, agent::Agent, msg::Dict)
     l = book.ledger
     if l === nothing
-        agent isa NetTrader && throw(ArgumentError("Unbound settlement account"))
+        declared_budget(agent) !== nothing && throw(ArgumentError("Unbound settlement account"))
         return nothing
     end
     settle_credit!(l, book, agent, msg)
@@ -199,7 +206,7 @@ function settle_credit!(l::Ledger, book, agent, msg)
     key = ClaimKey(msg)
     c = get(l.pending, key, nothing)
     if c === nothing
-        agent isa NetTrader && throw(ArgumentError("Unknown or already settled credit"))
+        declared_budget(agent) !== nothing && throw(ArgumentError("Unknown or already settled credit"))
         return nothing
     end
     length(msg) == 10 && c.recipient === id && get(msg,"recipient",nothing) === id &&

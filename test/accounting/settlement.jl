@@ -54,7 +54,15 @@
         end
         live = [(id, owner(a)) for (id,a) in agents]
         ledger = if !isnothing(book.ledger)
-            ([balances(f, id) for id in keys(agents)], L.pending_credits(book),
+            # Some rejection probes deliberately replace the registered owner.
+            # Inspect the underlying account even when account_state must reject.
+            entries = map(collect(keys(book.ledger.accounts))) do id
+                a = book.ledger.accounts[id]
+                push!(refs, a)
+                (id, L.money_value(a.free_cash), a.free_shares, L.money_value(a.reserved_cash),
+                 a.reserved_shares, L.money_value(a.pending_cash), a.pending_shares)
+            end
+            (entries, L.pending_credits(book),
              [(objectid(k.message), copy(k.message), v) for (k,v) in book.ledger.pending])
         end
         state = (book.seeding, book.best_bid, book.best_ask, side(book.bids), side(book.asks),

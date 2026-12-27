@@ -6,7 +6,7 @@ function agent_state(a)
     fields = map(fieldnames(typeof(a))) do name
         value = getfield(a, name)
         name == :orders && return Dict(id => order_state(o) for (id, o) in value)
-        name == :budget && return (value.shares, value.money)
+        name == :budget && value !== nothing && return (value.shares, value.money)
         return value
     end
     return (typeof(a), fields)

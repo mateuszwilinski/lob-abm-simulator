@@ -1,7 +1,8 @@
 """
-    MarketTaker(id, rate, exit_time, time_sigma, size, chunk, chunk_sigma)
+    MarketTaker(id, rate, exit_time, time_sigma, size, chunk, chunk_sigma, [budget])
 
 Create a Market Taker agent with given parameters and an empty dictionary of orders.
+An optional trailing `Budget` enables funded setup and direct exchange operations only.
 """
 function MarketTaker(
     id::T,
@@ -10,7 +11,8 @@ function MarketTaker(
     time_sigma::F,
     size::T,
     chunk::T,
-    chunk_sigma::F
+    chunk_sigma::F,
+    budget::Union{Nothing,Budget{Int,F}}=nothing
     ) where {T <: Integer, F <: Real}
     return MarketTaker(
         id,
@@ -20,7 +22,8 @@ function MarketTaker(
         time_sigma,
         size,
         chunk,
-        chunk_sigma
+        chunk_sigma,
+        budget
         )
 end
 
@@ -31,6 +34,7 @@ Initiate MarketTaker "agent" on the "book", for simulation with "params".
 """
 function initiate!(agent::MarketTaker, book::Book, params::Dict,
                    streams::NamedTuple=standalone_streams(agent))
+    check_scheduled(agent)
     msg = Dict{String, Union{String, Int64, Float64}}()
     msg["recipient"] = agent.id
     msg["book"] = book.symbol
@@ -54,6 +58,7 @@ Activate an agent, trade or cancel an existing trade and send a new message.
 function action!(agent::MarketTaker, book::Book, agents::Dict{Int64, Agent},
                  params::Dict, simulation::Dict, msg::Dict,
                  streams::NamedTuple=standalone_streams(agent), inputs=nothing)
+    check_scheduled(agent)
     # initialise new messages
     msgs = Vector{Dict}()
     
