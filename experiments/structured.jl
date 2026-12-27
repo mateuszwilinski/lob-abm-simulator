@@ -1,3 +1,5 @@
+const NETWORK_FUNDING = "individual-funded-openings-v1"
+
 function git_info()
     try
         revision = readchomp(pipeline(`git -C $ROOT rev-parse HEAD`, stderr=devnull))
@@ -81,6 +83,8 @@ function replay_inputs(src, dir, cfg, meta)
         throw(ArgumentError("Choose a --run-dir outside the source run $src"))
 
     if cfg["family"] == "net"
+        same_setting(get(meta, "network_funding", nothing), NETWORK_FUNDING) ||
+            throw(ArgumentError("Missing or incompatible network funding policy. Replay with the recorded revision $revision."))
         path = joinpath(src, "network.csv")
         cfg["net"] == "network.csv" && isfile(path) && !islink(path) ||
             throw(ArgumentError("Replay requires the archived network at $path"))
@@ -128,6 +132,7 @@ function structured(spec)
     dir = spec.dir
     ispath(dir) && throw(ArgumentError("Run directory already exists: $dir"))
     meta = run_metadata(spec)
+    spec.config["family"] == "net" && (meta["network_funding"] = NETWORK_FUNDING)
     isnothing(spec.replay) || (meta["replay"] = copy(spec.replay))
     mkpath(dirname(dir))
     mkdir(dir)

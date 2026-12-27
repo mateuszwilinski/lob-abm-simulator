@@ -61,9 +61,10 @@ end
 """
     seed_order!(book, order, agents; update_quotes=true)
 
-Register one initial limit without matching or recording. Reject locks and
-crosses. The legacy `update_quotes` keyword is accepted for batches. Both
-quotes stay current after each insertion. Seeding ends when trading starts.
+Register one initial limit without matching or recording. A constrained
+owner must fund it in full. Reject locks and crosses. The legacy
+`update_quotes` keyword is accepted for batches. Both quotes stay current
+after each insertion. Seeding ends when trading starts.
 """
 function seed_order!(book::Book, order::Order, agents::Dict{Int,Agent}; update_quotes::Bool=true)
     order isa LimitOrder || throw(ArgumentError("Seed must be a limit order"))

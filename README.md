@@ -44,9 +44,13 @@ julia --project=. examples/heterogeneous_traders.jl
 ```
 
 - [Network traders](examples/network_traders.jl) connects four agents in a ring
-  and counts executions among the recorded events.
+  and checks total cash and shares across all four accounts.
 - [Heterogeneous traders](examples/heterogeneous_traders.jl) runs all five
   non-network strategies and records three book levels per side for each event.
+
+For a single trade, run `julia --project=. examples/direct_settlement.jl`.
+It shows how to fund an opening ask, settle a passive credit and cancel
+the buyer's remaining bid.
 
 The four original examples build on the same six resting orders. They accept
 optional positional arguments for the number of agents per family and the
@@ -73,9 +77,8 @@ julia --project=. examples/chart_fundamental.jl
 For a custom simulation, build a `Dict{Int, Agent}`, a `Book(symbol, tick_size)`
 and an `EventCalendar()`. Pass these and a parameter dictionary to
 `run_simulation`, as shown in the examples. Construct a fresh book, queue, agents
-and budgets for each independent run. The network experiment retains its original
-configuration, where agents in a setting share the supplied mutable `Budget`.
-The small network example gives each agent a separate budget.
+and budgets for each independent run. Give each NetTrader its own
+[`Budget`](#funding-and-passive-settlement), even for equal endowments.
 
 The direct API uses integer time bounds (`Int`) with
 `1 ≤ initial_time ≤ end_time`. The simulation runs all activations due
@@ -249,8 +252,8 @@ next_message, (time, priority) = peek(legacy)
 ### Order identity and ownership
 
 `Book(symbol, tick_size)` accepts positive `Int` IDs in any arrival order
-and remembers every accepted ID in a per-book set. The experiments and
-examples use `Book(symbol, tick_size; id_policy=:increasing)`. Each new ID
+and remembers every accepted ID in a per-book set. The experiment drivers
+use `Book(symbol, tick_size; id_policy=:increasing)`. Each new ID
 must exceed the highest accepted ID, so this policy needs only one counter
 for ID history. Both policies allow gaps. A seed, a fully executed order
 and an unfilled market order all consume their IDs permanently. FIFO follows
@@ -303,13 +306,25 @@ snapshot in a nonempty buffer is rejected before the order changes the book.
 
 ### Funding and passive settlement
 
-**Transitional opening convention for 1.4b-II.** The network builder still
-shares one mutable `Budget` across its group. Each distinct budget object
-binds to one account, even if several have identical starting values.
-Seeded and adopted orders add reserved resources to the assigned account
-once. Opening free balances stay unchanged. Include the extra commitments
-in initial wealth and count shared accounts once. Stage 1.4c will give
-each trader its own endowment and finance openings from it.
+Each NetTrader receives the **full configured endowment**. The exchange
+binds each supplied `Budget(shares::Int, money::Float64)` to one owner on
+one book. Supplying the same mutable object for two IDs or reusing it on
+another book raises `ArgumentError` before binding. Equal amounts are valid.
+
+| Network setting | Starting cash per trader | Starting shares per trader |
+| --- | ---: | ---: |
+| `default` | 500,000 | 5,000 |
+| `active` | 10,000 | 100 |
+| `budget` | 200 | 2 |
+
+An opening bid reserves its final price times quantity from the owner's
+cash. An opening ask reserves its quantity from that owner's shares.
+Only the remaining free balances can fund new orders. Pending receipts
+start at zero. For example, 1,000 default traders have 500,000,000 cash
+and 5,000,000 shares **including** their reservations. Historical network
+runs through 1.4b-II pooled resources by group. The 1.4b-II exchange also
+added opening commitments to wealth. Both aggregate resources and trading
+activity can therefore change for the same configuration.
 
 The exchange constrains NetTraders. The other strategies and classification
 runs remain unrestricted. A NetTrader can downsize or skip an attempt.
@@ -339,18 +354,18 @@ cannot transfer assets. Only the scheduler can transfer a genuine reply to
 a converted key during typed legacy queue insertion. Avoid manually
 converting messages. An unrestricted notification has no financial effect.
 
-Use `Budget(shares::Int, money::Float64)` and fresh objects per run.
 `account_state(book, id)` returns free, reserved and pending cash as exact
 rationals and shares as integers, or `nothing` for an unbound or unrestricted
-owner. After binding, `budget.shares` and `budget.money` are read-only reports.
-The latter rounds to Float64 for display. Direct edits of internal fields,
+owner. Network setup binds all owners even when `init_volume = 0`. After
+binding, `budget.shares` and `budget.money` report free balances only. The
+latter rounds to Float64 for display. Direct edits of internal fields,
 registries, queues, live sizes or accounts are unsupported.
 
 Positive ticks use checked Int128 units derived from the shortest decimal
 spellings of the tick and all starting balances. Zero tick preserves stored
 binary values exactly and widens to arbitrary precision when needed.
-The exchange checks closed-market totals, including seed commitments, at
-setup. This conservative bound can reject otherwise feasible individual
+The exchange checks closed-market totals at setup, counting each endowment
+once. This conservative bound can reject otherwise feasible individual
 endowments. Mixed books check incoming assets across the affected fills
 before commitment. Unrepresentable values can raise `OverflowError`.
 See [settlement diagnostics](benchmark/SETTLEMENT.md) for reproduction and
@@ -376,7 +391,12 @@ the engine checks both neighboring keys and their round trips to tick
 indices. Midpoints can fall between ticks. A missing side gives a NaN midpoint.
 
 Manual seeds and adopted books must have a positive spread whenever both
-sides exist. The experiment initializer draws each price and owner in the
+sides exist. Each constrained owner must fund its orders in full.
+`seed_order!` rejects an unfunded order and leaves earlier seeds intact.
+`adopt_book!` checks the entire raw book before binding any owner. Both
+preserve the supplied owner, order handle and quantity.
+
+The experiment initializer draws each price and owner in the
 original order and assigns bids below the fundamental value and asks at or
 above it. If rounding locks both sides at one price, only orders at that
 price can move. Bids take the nearest grid point strictly below the
@@ -384,6 +404,38 @@ fundamental and asks the nearest strictly above. At a fundamental of 100
 and tick 0.01, a lock at 100 opens to 99.99 / 100.01. Draw order determines
 FIFO even when levels merge. An impossible repair fails before placement.
 Previously locked runs may therefore produce different histories.
+
+#### Generated network openings
+
+After price repair the exchange assigns complete orders before publishing
+the book.
+
+1. Visit orders by increasing ID and protect each sampled assignment the
+   owner can fund. Defer an unaffordable order without reserving any part of it.
+   The same trader can still fund later orders. Unrestricted owners keep
+   their assignments.
+2. Place deferred bids by descending exact cash requirement, then
+   asks by descending quantity. Break equal requirements by increasing
+   order ID. For each order take the first constrained trader in a fresh
+   random ranking who can fund it from remaining resources.
+3. If all orders fit, insert them in original ID order. Only deferred
+   orders can change owners. Prices, sizes, sides, IDs and FIFO stay fixed. No
+   seed produces a trade, event or settlement message.
+
+For each deferred order, shuffle a fresh ascending list of **all**
+constrained owner IDs with Julia 1.12.4's `Random.shuffle!` and
+`Random.Xoshiro(UInt64[0x4c4f424f50454e52, 1, seed, order_id])`.
+The domain word is ASCII `LOBOPENR`. This uses the simulation seed and
+original order ID independently of the model, tie and default RNGs.
+The sampled owner remains visible to the `:seed` observer. Read the
+committed handles for final ownership.
+
+Traders with more spare capacity can receive more excess orders. Protecting
+earlier assignments also means setup can fail even with enough aggregate
+wealth. With two traders holding 10 cash each and bids costing 4, 4, 6, 6
+all sampled for the first, the first two bids stay there. The second trader
+can fund only one of the sixes. Setup reports the failed order and capacity
+and commits no part of the batch. It never repacks protected orders.
 
 ## Research experiments
 
@@ -413,8 +465,8 @@ result = Experiments.simulate(state)
 ```
 
 Call `setup` afresh for each run. You can prepare multiple independent states
-before simulating them in either order. Each network run constructs a fresh
-budget shared by its own agents.
+before simulating them in either order. Each network run creates fresh
+accounts for all its traders.
 
 ### Heterogeneous population
 
@@ -481,7 +533,8 @@ the edge weight, so preserve the input file when comparing different weights.
 The `--setting` choices are [default](experiments/configs/net_default.toml),
 [active](experiments/configs/net_active.toml) and [budget](experiments/configs/net_budget.toml).
 With `--config`, an explicit `--setting` replaces the group's strategy parameters
-and starting budget. Its count stays as configured unless `--agents` is given.
+and [per-trader endowment](#funding-and-passive-settlement). Its count stays
+as configured unless `--agents` is given.
 The TOML `net` path resolves relative to its file. Supply `graph_seed` as an
 integer if known. An explicit `--net` replaces the graph and clears its old
 provenance. The graph is simple and undirected. Each row connects distinct IDs
@@ -524,10 +577,13 @@ CSV matches the recorded digest. A mismatch reports the file and both hashes.
 The saved configuration preserves an omitted tie seed. Metadata records the
 scheduler version, generator, derivation, mode, effective seed, whether it
 was explicit and all six ranks. The separate `model_rng` table records
-the version, generator, seed, derivation and role map version. Strict replay
-checks both tables before creating the destination. Use the recorded
-revision for historical runs with missing or incompatible metadata. Older
-presets remain usable with `--config` under the current rules.
+the version, generator, seed, derivation and role map version. Network
+metadata also requires `network_funding = "individual-funded-openings-v1"`.
+This identifies individual endowments, owner-funded reserves, and the
+[two-pass assignment and replacement stream](#generated-network-openings).
+Strict replay checks both tables and the applicable marker before creating
+the destination. Use the recorded revision to replay older network runs.
+Older presets remain usable with `--config` under the current rules.
 
 **Starting a variation** with `--config results/ring-17/config.toml` allows
 overrides such as `--seed 18`. This checks the saved configuration and

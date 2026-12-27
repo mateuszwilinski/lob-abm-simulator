@@ -3,8 +3,8 @@
     R = BudgetReference
     Q = Rational{BigInt}
 
-    # Tuples give (shares, cash). A repeated Budget object deliberately pools
-    # resources. nothing denotes an unrestricted exchange participant.
+    # Tuples give (shares, cash). Supply Budget objects to test identity.
+    # nothing denotes an unrestricted exchange participant.
     function venue(endowments...; tick=0.01, policy=:general, depth=2)
         book = Book("ABC", tick; id_policy=policy)
         agents = Dict{Int,Agent}()
@@ -49,7 +49,8 @@
         function owner(a)
             push!(refs, a, a.orders)
             a isa NetTrader && push!(refs, a.budget, a.budget.account)
-            return [(k, order(o)) for (k,o) in a.orders]
+            free = a isa NetTrader ? (a.budget.shares, a.budget.money) : nothing
+            return (free, [(k, order(o)) for (k,o) in a.orders])
         end
         live = [(id, owner(a)) for (id,a) in agents]
         ledger = if !isnothing(book.ledger)
@@ -202,10 +203,132 @@
         end
     end
 
-    @testset "Opening commitments, aliasing and external flows" for raw in (false,true)
-        pool = Budget(1,100.)
-        f = venue(pool,pool,(1,100.),nothing)
-        bid, ask = request(1,1,true,2,80.), request(2,2,false,3,90.)
+    @testset "A shared Budget cannot bind ($entry)" for entry in
+            (:seed, :adopt, :direct, :simulation, :strategy, :generated)
+        shared = Budget(4,240.)
+        f = venue(shared,shared)
+        bid = request(1,1,true,1,80.)
+        if entry === :adopt
+            place_order!(f.book.bids,bid)
+            f.agents[1].orders[1] = bid
+        end
+        queue = EventCalendar()
+        params = merge(f.params,Dict("seed"=>17,"initial_time"=>1,"end_time"=>1,"first_id"=>0))
+        rejects(f,bid) do
+            if entry === :seed
+                seed_order!(f.book,bid,f.agents)
+            elseif entry === :adopt
+                adopt_book!(f.book,f.agents)
+            elseif entry === :direct
+                send(f,bid)
+            elseif entry === :simulation
+                run_simulation(f.agents,f.book,queue,params)
+            elseif entry === :strategy
+                funded(f,bid)
+            else
+                cfg = Dict{String,Any}("family"=>"net","seed"=>17,"init_book_sigma"=>0.,
+                    "fundamental_price"=>100.,"init_size"=>1,"init_volume"=>1)
+                Experiments.fill_book!(f.book,f.agents,cfg)
+            end
+        end
+        @test isnothing(shared.account) && isnothing(f.book.registry) && isempty(queue)
+        if entry === :adopt
+            @test_throws r"\b1\b.*\b2\b|\b2\b.*\b1\b" adopt_book!(f.book,f.agents)
+        end
+    end
+
+    @testset "An unfunded trader cannot borrow from a neighbor" begin
+        f = venue((0,0.), (100,10_000.))
+        poor, rich = f.agents[1], f.agents[2]
+        push!(poor.neighbors,(2,1.0))
+        for side in (true,false)
+            attempt = request(1,1,side,1,100.)
+            rejects(f,attempt) do
+                send(f,attempt)
+            end
+        end
+        @test f.book.registry === poor.budget.account === rich.budget.account === nothing
+        seed_order!(f.book,request(1,2,false,1,100.),f.agents)
+        f.sim["last_id"] = 1
+        for side in (true,false), kind in ("LIMIT_ORDER","MARKET_ORDER")
+            msg = Dict{String,Any}("action"=>kind,"activation_time"=>1,"info"=>2,"is_bid"=>side)
+            @test isempty(L.action!(poor, f.book, f.agents, f.params, f.sim, msg, true, L.agent_streams(17,poor)))
+            @test balances(f,1) == (0,0,0,0,0,0)
+            @test balances(f,2) == (10_000,99,0,1,0,0)
+        end
+        @test f.sim["last_id"] == 5 && f.book.highest_id == 1
+        @test isempty(f.sim["events"]) && isempty(f.sim["snapshots"]) && only(f.book.asks[100.]).id == 1
+    end
+
+    @testset "Unfunded manual openings are atomic" for policy in (:general,:increasing), bid in (false,true)
+        # Two 2-unit lots. The first owner's endowment falls short by one
+        # cent or one share. A wealthy second owner may not cover the gap.
+        endowment = bid ? (0,399.99) : (3,0.)
+        for raw in (false,true)
+            f = venue(endowment,(100,10_000.); policy)
+            first_lot, second_lot = [request(id,1,bid,2,100.) for id in 1:2]
+            if raw
+                for o in (first_lot, second_lot)
+                    place_order!(bid ? f.book.bids : f.book.asks, o)
+                    f.agents[1].orders[o.id] = o
+                end
+                rejects(f) do
+                    adopt_book!(f.book,f.agents)
+                end
+                @test all(isnothing(a.budget.account) for a in values(f.agents))
+                owner = f.agents[1]
+                if bid
+                    owner.budget.money = 400.
+                else
+                    owner.budget.shares = 4
+                end
+                adopt_book!(f.book,f.agents)
+                @test balances(f,1) == (bid ? (0,0,400,0,0,0) : (0,0,0,4,0,0))
+            else
+                too_big = request(1,1,bid,4,100.)
+                rejects(f,too_big) do
+                    seed_order!(f.book,too_big,f.agents)
+                end
+                @test isnothing(f.book.registry) && isnothing(f.agents[1].budget.account)
+                seed_order!(f.book,first_lot,f.agents)
+                rejects(f,second_lot) do
+                    seed_order!(f.book,second_lot,f.agents)
+                end
+                @test balances(f,1) == (bid ? (19999//100,0,200,0,0,0) : (0,1,0,2,0,0))
+                seed_order!(f.book,request(2,1,bid,1,100.),f.agents)
+            end
+            @test [o.id for o in (bid ? f.book.bids : f.book.asks)[100.]] == [1,2]
+            @test balances(f,2) == (10_000,100,0,0,0,0)
+        end
+    end
+
+    @testset "Opening debits retain finer cash and binary precision" begin
+        for (tick,cash,price,start,unit) in ((0.05,100.08,100.05,10008//100,10005//100),
+                (0.001,1.0005,1.,10005//10000,1),
+                (0.,450.45,90.09,Q(450.45),Q(90.09)),
+                (0.,1.,nextfloat(0.),Q(1),Q(nextfloat(0.))))
+            f = venue((0,cash); tick)
+            n = price == 90.09 ? 4 : 1
+            bid = request(1,1,true,n,price)
+            seed_order!(f.book,bid,f.agents)
+            @test balances(f,1) == (start-n*unit,0,n*unit,0,0,0)
+            if price == 90.09
+                # The exact stored binary cash cannot fund a fifth unit.
+                extra = request(2,1,true,1,price)
+                rejects(f,extra) do
+                    seed_order!(f.book,extra,f.agents)
+                end
+            end
+            cancel(f,bid)
+            @test balances(f,1) == (start,0,0,0,0,0)
+            price == nextfloat(0.) && @test L.iswide(f.agents[1].budget.account.free_cash)
+        end
+    end
+
+    @testset "Opening commitments and external flows" for raw in (false,true)
+        first_owner, second_owner = Budget(4,240.), Budget(4,240.)
+        f = venue(first_owner,second_owner,(4,240.),nothing)
+        bid, ask = request(1,1,true,3,80.), request(2,2,false,4,90.)
         for o in (bid,ask)
             if raw
                 place_order!(o.is_bid ? f.book.bids : f.book.asks, o)
@@ -215,25 +338,38 @@
             end
         end
         raw && adopt_book!(f.book,f.agents)
-        @test balances(f,1) == balances(f,2) == (100,1,160,3,0,0)
-        @test balances(f,3) == (100,1,0,0,0,0)
+        @test f.agents[1].budget === first_owner && f.agents[2].budget === second_owner
+        @test first_owner.account !== second_owner.account
+        @test balances(f,1) == (0,4,240,0,0,0)
+        @test balances(f,2) == (240,0,0,4,0,0)
+        @test balances(f,3) == (240,4,0,0,0,0) && isnothing(balances(f,4))
+        @test isempty(f.sim["events"]) && isempty(f.sim["snapshots"])
         rejects(f) do
             adopt_book!(f.book,f.agents)
         end
-        settle(f,only(send(f,request(3,4,false,2))))
-        @test balances(f,2) == (100,3,0,3,0,0)
-        settle(f,only(send(f,request(4,4,true,1))))
+        # Two external fills leave partial orders. The aggressor gets price improvement.
+        credit = only(send(f,request(3,4,false,1,75.)))
+        @test balances(f,1) == (0,4,160,0,0,1)
+        settle(f,credit)
+        credit = only(send(f,request(4,4,true,1,95.)))
+        @test balances(f,2) == (240,0,0,3,90,0)
+        settle(f,credit)
+        reduce_to(f,bid,1)
+        reduce_to(f,ask,1)
+        @test balances(f,1) == (80,5,80,0,0,0)
+        @test balances(f,2) == (330,2,0,1,0,0)
+        cancel(f,bid)
         cancel(f,ask)
-        @test balances(f,1) == (190,5,0,0,0,0) # +2 shares −160 cash, −1 share +90 cash
-        @test balances(f,3) == (100,1,0,0,0,0)
+        @test balances(f,1) == (160,5,0,0,0,0)
+        @test balances(f,2) == (330,3,0,0,0,0)
+        @test balances(f,3) == (240,4,0,0,0,0)
     end
 
-    @testset "One authenticated credit per fill" for shared in (false,true)
+    @testset "One authenticated credit per fill" for self in (false,true)
         function pending()
-            seller = Budget(2,shared ? 200. : 0.)
-            state = venue(seller,shared ? seller : Budget(0,200.))
+            state = venue((2,self ? 200. : 0.),(0,200.))
             send(state,request(1,1,false,2,100.))
-            return state, [only(send(state,request(i,2,true,1))) for i in 2:3]
+            return state, [only(send(state,request(i,self ? 1 : 2,true,1))) for i in 2:3]
         end
         f, credits = pending()
         other, foreign = pending()
@@ -242,7 +378,8 @@
         a,b = credits
         @test_throws ArgumentError settle_update!(Book("ABC",0.01),f.agents[1],a)
         @test isempty(f.agents[1].orders) && L.pending_credits(f.book) == 2
-        @test balances(f,1) == (0,shared ? 2 : 0,0,0,200,0)
+        @test balances(f,1) == (0,self ? 2 : 0,0,0,200,0)
+        @test balances(f,2) == (self ? (200,0,0,0,0,0) : (0,2,0,0,0,0))
         @test [c["order_size"] for c in credits] == [1,0]
         for bad in (copy(a),deepcopy(b),first(foreign))
             rejects(f) do
@@ -267,13 +404,13 @@
             send(f,settles_later)
         end
         settle(f,a)
-        @test balances(f,1) == (100,shared ? 2 : 0,0,0,100,0)
+        @test balances(f,1) == (100,self ? 2 : 0,0,0,100,0)
         rejects(f) do
             settle(f,a)
         end
         send(f,settles_later)
         settle(f,b)
-        @test balances(f,1) == (100,shared ? 2 : 0,100,0,0,0)
+        @test balances(f,1) == (100,self ? 2 : 0,100,0,0,0)
         @test L.pending_credits(f.book) == 0 && L.pending_credits(other.book) == 2
     end
 
@@ -379,7 +516,7 @@
         end
         @test all(isnothing(a.budget.account) for a in values(f.agents))
         for raw in (true,false)
-            f = venue((typemax(Int),1.))
+            f = venue((typemax(Int),1.), (1,0.))
             ask = request(1,1,false,1,1.)
             if raw
                 place_order!(f.book.asks, ask)
@@ -391,17 +528,16 @@
             @test isnothing(f.book.registry) && isnothing(f.agents[1].budget.account)
         end
 
-        # The next seed still fits its owner but exceeds the closed market's
-        # bound. Previously accepted seed commitments must not be re-created.
-        f = venue((typemax(Int)-2,1.),(1,1.))
-        seed_order!(f.book,request(1,1,false,1,1.),f.agents)
-        ask = request(2,1,false,1,1.)
-        rejects(f,ask,OverflowError) do
-            seed_order!(f.book,ask,f.agents)
-        end
-        @test balances(f,1) == (1,typemax(Int)-2,0,1,0,0)
-        seed_order!(f.book,request(2,2,true,1,0.50),f.agents)
-        @test balances(f,2) == (1,1,1//2,0,0,0)
+        # Both totals fit once. Counting commitments again would overflow
+        # shares on the first order and decimal units on the second.
+        f = venue((typemax(Int),1.),(0,1e-38))
+        seed_order!(f.book,request(1,1,false,1,1.5),f.agents)
+        seed_order!(f.book,request(2,1,true,1,1.),f.agents)
+        @test balances(f,1) == (0,typemax(Int)-1,1,1,0,0)
+        @test balances(f,2) == (1//big(10)^38,0,0,0,0,0)
+        cancel(f,f.agents[1].orders[2])
+        cancel(f,f.agents[1].orders[1])
+        @test balances(f,1) == (1,typemax(Int),0,0,0,0)
 
         # A mixed book can import resources. Each sale alone would fit. A
         # second credit cannot be represented, even while the first is pending.
@@ -461,7 +597,7 @@
 
         # A run can enter a previously bound book. Entry neither spends a
         # credit held by the direct caller nor fabricates new reserves.
-        g = venue((0,0.),(0,100.))
+        g = venue((2,0.),(0,100.))
         seed_order!(g.book,request(1,1,false,2,100.),g.agents)
         reply = only(send(g,request(2,2,true,1)))
         params = merge(g.params,Dict("initial_time"=>1,"end_time"=>1,"first_id"=>2))
@@ -497,8 +633,8 @@
                 stage == :processed && push!(trace,(msg["action"],balances(f,1),L.pending_credits(f.book)))
             end
             result = L._run_simulation(f.agents,f.book,queue,params,observe)
-            @test trace == [("MARKET_ORDER",(0,1,0,0,100,0),1), ("UPDATE_ORDER",(100,1,0,0,0,0),0),
-                            ("LIMIT_ORDER",(0,1,100,0,0,0),0)]
+            @test trace == [("MARKET_ORDER",(0,0,0,0,100,0),1), ("UPDATE_ORDER",(100,0,0,0,0,0),0),
+                            ("LIMIT_ORDER",(0,0,100,0,0,0),0)]
             @test result["current_time"] == stop && result["last_id"] == 3
             @test balances(f,2) == (0,1,0,0,0,0)
             depth >= 0 && @test [e.type for e in result["events"]] == [4,0,1]
@@ -543,7 +679,10 @@
             @assert Set(keys(f.agents[id].orders)) == Set(o.id for o in m.live if o.owner == id)
         end
         for (bid,side) in ((true,f.book.bids),(false,f.book.asks))
-            @assert Set(keys(side)) == Set(Float64(o.price) for o in m.live if o.bid == bid)
+            levels = Set(Float64(o.price) for o in m.live if o.bid == bid)
+            @assert Set(keys(side)) == levels
+            best = isempty(levels) ? NaN : (bid ? maximum : minimum)(levels)
+            @assert isequal(bid ? f.book.best_bid : f.book.best_ask, best)
             for (p,level) in side
                 actual = [(o.id,o.agent,get_size(o)) for o in level]
                 expected = [(o.id,o.owner,o.qty) for o in m.live if o.bid == bid && Float64(o.price) == p]
@@ -553,6 +692,61 @@
         end
         return true
     end
+    @testset "Funded opening and every activation ($mode, $depth)" for mode in
+            (:random,:fifo,:legacy), depth in (-1,0,2)
+        # Two competing buyers first lift four units, then sell into two
+        # resting bids at T. Each buyer's market sale can expire in part.
+        f = venue((2,99.), (2,99.), (0,300.), (0,300.); depth, policy=:increasing)
+        m = R.Market(Dict(1=>(99,2), 2=>(99,2), 3=>(300,0), 4=>(300,0)))
+        for id in 1:4
+            owner, bid = mod1(id,2), id > 2
+            p, n = bid ? (99,1) : (100,2)
+            R.submit!(m,id,owner,bid,n,p; seed=true)
+            seed_order!(f.book,request(id,owner,bid,n,Float64(p)),f.agents)
+        end
+        @test agrees(f,m)
+        params = merge(f.params,Dict("seed"=>17,"initial_time"=>1,"end_time"=>2,"first_id"=>4))
+        q = mode == :legacy ? PriorityQueue() : EventCalendar()
+        if q isa EventCalendar
+            params["scheduler"] = Dict("tie_break"=>string(mode))
+        end
+        L.add_new_msgs!(q, Dict[
+            Dict{String,Any}("action"=>"MARKET_ORDER","activation_time"=>t,"activation_priority"=>2,
+                             "recipient"=>owner,"info"=>1,"is_bid"=>(t==1))
+            for t in 1:2 for owner in 3:4])
+        due = NamedTuple[]
+        buyers = Int[]
+        sellers = Int[]
+        observe = function(stage,msg,added,remaining)
+            stage === :processed || return
+            bid = msg["activation_time"] == 1
+            if msg["action"] == "MARKET_ORDER"
+                @test isempty(due) && msg["is_bid"] == bid
+                owner = msg["recipient"]
+                push!(bid ? buyers : sellers, owner)
+                ref = R.submit!(m,4+length(buyers)+length(sellers),owner,bid,10)
+                append!(due,ref.fills)
+            else
+                @test msg["action"] == "UPDATE_ORDER"
+                i = only(findall(x -> x.id == msg["order_id"], due))
+                mode == :legacy || @test i == 1
+                x = popat!(due,i)
+                @test (msg["recipient"],msg["order_size"],msg["exec_price"],msg["exec_size"]) ==
+                      (x.owner,x.left,x.price,x.qty)
+            end
+            @test agrees(f,m,due,bid)
+        end
+        result = L._run_simulation(f.agents,f.book,q,params,observe)
+        @test isempty(due) && length(m.fills) == 5 && result["last_id"] == 8
+        @test sort(buyers) == sort(sellers) == [3,4]
+        @test isnan(f.book.best_bid) && isnan(f.book.best_ask)
+        if depth >= 0
+            @test count(e -> e.type == 4,result["events"]) == 5
+            @test sum(e.size for e in result["events"] if e.type == 0) == 2
+        end
+        depth > 0 && @test length(result["snapshots"]) == 9
+    end
+
     # Exhaustive unit costs on tiny books. No division or funding helpers.
     function enumerate_size(m, owner, bid, n, limit)
         a = m.accounts[owner]

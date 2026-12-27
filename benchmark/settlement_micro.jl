@@ -104,13 +104,12 @@ function verify(f, ::Val{op}) where op
     cost = consumed ? sum(price(cents+k) for k in 1:levels) : 0
     reserved = op == :reserve ? price(cents) : 0
     settled = op == :credit
-    released = op in (:partial_release,:reduce)
     @assert a.free_cash == Q(f.start)-reserved-cost && a.reserved_cash == reserved
     @assert a.free_shares == 10+(consumed ? levels : 0)
     @assert iszero(a.reserved_shares) && iszero(a.pending_cash) && iszero(a.pending_shares)
     @assert s.free_cash == Q(f.cash)+(settled ? cost : 0) && iszero(s.reserved_cash)
     @assert s.pending_cash == (settled ? 0 : cost) && iszero(s.pending_shares)
-    @assert s.free_shares == 10+released && s.reserved_shares == !consumed
+    @assert s.free_shares == 10-levels && s.reserved_shares == !consumed
     @assert pending_credits(b) == (consumed && !settled ? levels : 0)
     @assert length(agents[2].orders) == !consumed && length(agents[1].orders) == (op == :reserve)
     @assert b.highest_id == levels + (consumed || op == :reserve)

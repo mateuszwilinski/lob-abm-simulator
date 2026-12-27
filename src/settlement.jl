@@ -2,32 +2,38 @@
 # objects happens only after the entire setup or first request is valid.
 function prepare_ledger(book, agents)
     any(a -> a isa NetTrader, values(agents)) || return nothing
-    budgets = Base.IdSet{Budget{Int,Float64}}()
-    for a in values(agents)
+    budgets = IdDict{Budget{Int,Float64},Int}()
+    for (id, a) in agents
         a isa NetTrader || continue
         b = a.budget
         b isa Budget{Int,Float64} || throw(ArgumentError("Expected Int shares and Float64 cash"))
         b.account === nothing || throw(ArgumentError("Budget already bound to another book"))
         valid_quantity(b.shares)
-        push!(budgets, b)
+        haskey(budgets, b) && throw(ArgumentError("Budget shared by owners $(budgets[b]) and $id"))
+        budgets[b] = id
     end
-    ctx = money_context(book.tick_size, [b.money for b in budgets])
-    return build_ledger(ctx, cash_amount(ctx, 0.0), agents, budgets)
+    # Equal endowments share only the conversion work, never the account.
+    amounts = unique(b.money for b in keys(budgets))
+    ctx = money_context(book.tick_size, amounts)
+    return build_ledger(ctx, cash_amount(ctx, 0.0), agents, budgets, amounts)
 end
 
-function build_ledger(ctx, zero::M, agents, budgets) where M
-    closed = all(a -> a isa NetTrader, values(agents))
-    distinct = IdDict{Budget{Int,Float64},Account{M}}()
+function build_ledger(ctx, zero::M, agents, budgets, amounts) where M
+    closed = length(budgets) == length(agents)
+    encoded = Dict(x => cash_amount(ctx, x) for x in amounts)
+    accounts = Dict{Int,Account{M}}()
+    sizehint!(accounts, length(budgets))
     money, shares = zero, 0
-    for b in budgets
-        cash = cash_amount(ctx, b.money)
-        distinct[b] = Account(cash, b.shares, zero, 0, zero, 0)
+    for (b, id) in budgets
+        cash = encoded[b.money]
+        accounts[id] = Account(cash, b.shares, zero, 0, zero, 0)
+        # In a closed market all later per-owner totals, including pending
+        # credits and every possible release, are bounded by these sums.
         if closed
             money = money_add(money, cash)
             shares = Base.checked_add(shares, b.shares)
         end
     end
-    accounts = Dict(id => distinct[a.budget] for (id,a) in agents if a isa NetTrader)
     return Ledger(ctx, accounts, copy(agents), Dict{ClaimKey,PassiveCredit{M}}(),
                   FundingScratch(), closed, money, shares)
 end
@@ -64,30 +70,6 @@ function account_state(book::Book, id::Int)
 end
 """Number of outstanding exchange-issued passive credits on this book."""
 pending_credits(book::Book) = book.ledger === nothing ? 0 : length(book.ledger.pending)
-
-# Temporary 1.4b convention. Opening commitments add to initial wealth.
-# In a closed market all later per-account totals (including pending credits
-# and every possible release) are bounded by these two checked aggregates.
-opening_reserve!(::Nothing, order) = nothing
-function opening_reserve!(l::Ledger, o)
-    a = get(l.accounts, o.agent, nothing)
-    a === nothing && return
-    p = unit_price(l.context, o.price)
-    if o.is_bid
-        cost = money_cost(p, get_size(o))
-        reserved = money_add(a.reserved_cash, cost)
-        money_add(a.free_cash, reserved)
-        l.closed && (l.opening_cash = money_add(l.opening_cash, cost))
-        a.reserved_cash = reserved
-    else
-        n = get_size(o)
-        reserved = Base.checked_add(a.reserved_shares, n)
-        Base.checked_add(a.free_shares, reserved)
-        l.closed && (l.opening_shares = Base.checked_add(l.opening_shares, n))
-        a.reserved_shares = reserved
-    end
-    return
-end
 
 # Only mixed books can import assets. Check cumulative incoming assets on
 # the affected accounts before the first mutation. Transfers within one

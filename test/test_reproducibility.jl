@@ -47,18 +47,24 @@ end
         @testset "A, B, A with one network preset" begin
             cfg = copy(active)
             cfg["save_events"] = cfg["snapshots"] = true
-            budgets = Budget[]
+            seen = Base.IdSet()
             tie_seeds = Int[]
             runs = map((17, 18, 17)) do seed
                 cfg["seed"] = seed
                 state = Experiments.setup(cfg)
                 @test state.params["seed"] == seed && !haskey(state.params, "scheduler")
                 push!(tie_seeds, Experiments.scheduler_metadata(cfg)["tie_seed"])
-                budget = state.agents[1].budget
-                @test all(a -> a.budget === budget, values(state.agents))
-                @test all(previous -> previous !== budget, budgets)
-                @test (budget.shares, budget.money) == (100, 10000.0)
-                push!(budgets, budget)
+                for (id,a) in state.agents
+                    for handle in (a.budget, a.budget.account)
+                        @test !isnothing(handle) && handle ∉ seen
+                        push!(seen, handle)
+                    end
+                    # The quarter tick is exactly representable in binary.
+                    bids = sum((Rational{BigInt}(o.price)*get_size(o) for o in values(a.orders) if o.is_bid); init=0)
+                    asks = sum((get_size(o) for o in values(a.orders) if !o.is_bid); init=0)
+                    @test Tuple(account_state(state.book,id)) == (10000-bids,100-asks,bids,asks,0,0)
+                    @test (a.budget.money,a.budget.shares) == (10000-bids,100-asks)
+                end
                 Experiments.simulate(state)
             end
             @test !isequal(runs[1]["mid_price"], runs[2]["mid_price"])

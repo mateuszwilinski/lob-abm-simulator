@@ -22,7 +22,11 @@ function fixture(cfg, live, integrated)
         end
     end
     book = Book(cfg["symbol"],cfg["tick_size"]; id_policy=:increasing)
-    X.fill_book!(book,agents,cfg)
+    # Replay finalized ownership, including any previously deferred seed.
+    # A fresh unrestricted draw cannot reconstruct a constrained repair.
+    for (id,owner,symbol,price,bid,qty) in live.seeds
+        seed_order!(book,LimitOrder(price,qty,bid,id,owner,symbol),agents)
+    end
     @assert (book.ledger !== nothing) == integrated
     sim = Dict{Any,Any}("current_time"=>cfg["initial_time"],"events"=>Event[])
     return (; book,agents,sim,params=copy(live.st.params))
@@ -114,7 +118,7 @@ function reference(dir,cfg,live)
         "last_id"=>live.last_id, "opening_sha256"=>fingerprint(fixture(cfg,live,true)),
         "accepted_sha256"=>sequence(live.tape,live.events), "events_sha256"=>events_sha256,
         "credits_sha256"=>B.digest(take!(io)), "final_sha256"=>fingerprint(live.st),
-        "terminal"=>R.report(live.account))
+        "terminal"=>R.report(live.accounts))
     X.save_toml(joinpath(dir,"metadata.toml"),meta)
     return meta
 end
@@ -123,7 +127,11 @@ function validate(st,live,meta,n,integrated)
     events = st.sim["events"]
     @assert isequal(events,live.events) && n == length(live.credits)
     @assert L.pending_credits(st.book) == 0
-    @assert L.account_state(st.book,1) == (integrated ? live.account : nothing)
+    if integrated
+        @assert R.accounts(st)==live.accounts
+    else
+        @assert st.book.ledger===nothing
+    end
     accepted = sequence(live.tape,events)
     final = fingerprint(st)
     @assert accepted == meta["accepted_sha256"] && final == meta["final_sha256"]

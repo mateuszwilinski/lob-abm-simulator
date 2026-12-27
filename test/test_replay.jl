@@ -19,6 +19,21 @@
             meta = TOML.parsefile(record)
             save = data -> open(io -> TOML.print(io, data), record, "w")
 
+            if kind == "net"
+                @test meta["network_funding"] == "individual-funded-openings-v1"
+                for value in (nothing, true, 1, "pooled", ["individual-funded-openings-v1"])
+                    old = delete!(copy(meta), "network_funding")
+                    value === nothing || (old["network_funding"] = value)
+                    save(old)
+                    @test_throws "recorded revision" driver(args)
+                    @test !ispath(dest)
+                    @test Experiments.resolve(:net, ["--config", cfgfile]).config["seed"] == 17
+                end
+                write(record, original["metadata.toml"])
+            else
+                @test !haskey(meta, "network_funding")
+            end
+
             @test_throws ArgumentError other(args)
             @test_throws ArgumentError driver(["--replay", src])
             @test_throws ArgumentError driver(["--replay", src, "--run-dir", joinpath(src, "nested")])
@@ -150,6 +165,19 @@
             @test all(s -> occursin(s, run["error"]), (name, expected, actual))
             @test run["files"][name]["sha256"] == actual
         end
+
+        # No feasible owner. Preserve the structured failure record.
+        cfg = Experiments.resolve(:net, ["--agents","1","--setting","budget"]).config
+        cfg["net"] = joinpath(tmp,"empty.csv")
+        write(cfg["net"], "")
+        only(cfg["groups"])["shares"] = 0
+        only(cfg["groups"])["money"] = 0.0
+        preset, failed = joinpath(tmp,"poor.toml"), joinpath(tmp,"no-funding")
+        Experiments.save_toml(preset,cfg)
+        @test_throws "aggregate insufficiency" NetABM.main(["--config",preset,"--run-dir",failed])
+        receipt = TOML.parsefile(joinpath(failed,"metadata.toml"))
+        @test receipt["status"]=="failed" && occursin("required",receipt["error"])
+        @test receipt["network_funding"]=="individual-funded-openings-v1"
 
         standalone = joinpath(tmp, "config.toml")
         cp(joinpath(tmp, "simple", "config.toml"), standalone)
