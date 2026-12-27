@@ -52,7 +52,8 @@ end
 
 Bind a manually populated initial book once. Populate both the queues and
 the corresponding owner's `orders` with the same limit orders first. Validate
-the entire initial state before committing the binding, ID history and quotes.
+the entire initial state and fund all constrained orders from their original
+owners before committing the binding, ID history and quotes.
 Never call this to reconstruct a running book from its remaining orders.
 """
 function adopt_book!(book::Book, agents::Dict{Int,Agent})

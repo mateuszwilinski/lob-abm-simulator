@@ -12,13 +12,10 @@ function make_agents(groups)
     for group in groups
         ctor, fields = CONSTRUCTORS[first(split(group["label"], '('))]
         args = map(k -> group[k], fields)
-        if ctor === NetTrader
-            # Deliberately shared within this run, never stored in the preset.
-            args = (args..., Budget(group["shares"], group["money"]))
-        end
         for _ in 1:group["count"]
             id = length(agents) + 1
-            agents[id] = ctor(id, args...)
+            agents[id] = ctor === NetTrader ?
+                ctor(id, args..., Budget(group["shares"], group["money"])) : ctor(id, args...)
         end
     end
     return agents
@@ -117,10 +114,8 @@ function fill_book!(book, agents, cfg; draw_price=nothing, inputs=nothing, captu
         bid, ask = seed_quotes(orders)
     end
     bid < ask || throw(ArgumentError("Locked or crossed generated book ($bid / $ask) for seed $(cfg["seed"])"))
-    # Original draw order also determines FIFO when two levels merge.
-    for order in orders
-        seed_order!(book, order, agents)
-    end
+    LOBABMSimulator.seed_generated!(book, agents, orders, cfg["seed"];
+                                    reassign=cfg["family"] == "net")
 end
 
 """Build fresh state from a resolved preset. Book streams are local to this call."""

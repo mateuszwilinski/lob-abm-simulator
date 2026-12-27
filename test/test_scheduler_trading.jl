@@ -43,15 +43,15 @@ function LOBABMSimulator.action!(a::SettlementProbe, book, agents, params, sim, 
         params["inject"] && push!(replies, probe_request(2, 1, "future"))
         return replies
     end
-    budget = agents[1].budget
-    push!(params["seen"], (book.best_bid, book.best_ask, budget.shares, budget.money))
+    push!(params["seen"], (book.best_bid, book.best_ask,
+                           Tuple(account_state(book, 1)), Tuple(account_state(book, 2))))
     return Dict[]
 end
 
 @testset "Settlement across requests and future independence ($mode)" for mode in ("fifo", "random")
     function sweep(inject)
-        budget = Budget(10, 1000.0)
-        agents = Dict{Int,Agent}(i => NetTrader(i, 1e9, 1e9, 1e9, 1e9, 0.0, 1, 0.0, budget)
+        agents = Dict{Int,Agent}(i => NetTrader(i, 1e9, 1e9, 1e9, 1e9, 0.0, 1, 0.0,
+                                               Budget(10, 1000.0))
                                  for i in 1:2)
         agents[3] = SettlementProbe(3, Dict{Int,LimitOrder}())
         agents[4] = MarketTaker(4, 1e9, 1, 0.0, 1, 1, 0.0)
@@ -76,8 +76,14 @@ end
         rng = Xoshiro(17)
         @test [m["action"] for m in trace] == vcat("sweep", fill("UPDATE_ORDER", 4), "BIG_ORDER",
             expected_decisions(mode, rng, readers), "MARKET_ORDER", "UPDATE_ORDER")
-        @test s.params["seen"] == fill((97., 102., 12, 1000. + 101 + 2 * 102), 4)
-        @test budget.money == 1305.0 && budget.shares == 13
+        # Trader 1 reserved 3 × 97 and sold one unit at 101. Trader 2
+        # reserved 99 and sold two units at 102. Both bought one unit.
+        first_owner = (1000 - 3*97 + 101, 10, 2*97, 0, 0, 0)
+        second_owner = (1000 - 99 + 2*102, 8, 0, 1, 0, 0)
+        @test s.params["seen"] == fill((97., 102., first_owner, second_owner), 4)
+        @test Tuple(account_state(s.book, 1)) == first_owner
+        # The follower's self-fill converts its last reserved share to a free share.
+        @test Tuple(account_state(s.book, 2)) == (1105, 9, 0, 0, 0, 0)
         @test result["last_id"] == s.book.highest_id == 7
         fills = [e for e in result["events"] if e.type == 4]
         @test [e.cross_order for e in fills] == [5, 5, 6, 6, 7]

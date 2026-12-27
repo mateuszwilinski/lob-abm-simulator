@@ -1,5 +1,5 @@
-# One exact account per distinct Budget, even for the transitional pooled
-# network setup. Never project to floating point for a funding decision.
+# Each constrained owner has one exact account. Never project to floating
+# point for a funding decision.
 mutable struct Account{M}
     free_cash::M
     free_shares::Int
@@ -12,7 +12,7 @@ end
 """
     Budget(shares, money)
 
-Starting endowment of a NetTrader. A budget belongs to one book once bound.
+Starting endowment of a NetTrader. A budget belongs to one owner on one book once bound.
 The read-only properties `shares` and `money` report available inventory and
 a Float64 projection of free cash. Use `account_state(book, id)` for exact
 balances. Changing the endowment is supported only before binding.
@@ -71,7 +71,7 @@ mutable struct Ledger{C,M}
     const pending::Dict{ClaimKey,PassiveCredit{M}}
     const scratch::FundingScratch
     const closed::Bool
-    opening_cash::M
-    opening_shares::Int
+    const opening_cash::M
+    const opening_shares::Int
 end
 const BookLedger = Union{Ledger{DecimalContext,DecimalCash},Ledger{BinaryContext,BinaryCash}}

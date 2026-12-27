@@ -2,7 +2,7 @@ module LOBABMSimulator
 
 using DataStructures: BinaryMinHeap, OrderedSet, PriorityQueue, dequeue!, enqueue!
 using Distributions: Exponential
-using Random: rand, randn, Xoshiro, default_rng
+using Random: rand, randn, Xoshiro, default_rng, shuffle!
 using StaticArrays: SVector, @MVector
 
 export Agent, Trader, Budget, NetTrader, NoiseTrader, MarketMaker, MarketTaker,
@@ -26,6 +26,7 @@ include("model_rng.jl")
 include("saving_data.jl")
 include("settlement.jl")
 include("order_validation.jl")
+include("opening.jl")
 include("handling_order.jl")
 include("changing_order.jl")
 include("event_calendar.jl")
