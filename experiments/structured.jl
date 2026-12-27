@@ -1,4 +1,21 @@
 const NETWORK_FUNDING = "individual-funded-openings-v1"
+network_funding(cfg) = group_funding(only(cfg["groups"])) == "individual" ?
+    NETWORK_FUNDING : "unrestricted-network-v1"
+explicit_funding(cfg) = any(g -> haskey(g, "funding"), cfg["groups"])
+
+function funding_metadata(cfg)
+    groups = Dict{String,Any}()
+    for g in cfg["groups"]
+        mode = group_funding(g)
+        row = Dict{String,Any}("funding" => mode, "count" => g["count"])
+        if mode == "individual"
+            row["money"] = g["money"]
+            row["shares"] = g["shares"]
+        end
+        groups[g["label"]] = row
+    end
+    return Dict("version" => "exact-group-openings-v1", "groups" => groups)
+end
 
 function git_info()
     try
@@ -62,6 +79,23 @@ model_rng_metadata(cfg) = Dict(
 same_setting(saved, expected) = typeof(saved) === typeof(expected) && saved == expected
 same_setting(saved, expected::AbstractDict) = saved isa AbstractDict && keys(saved) == keys(expected) &&
     all(same_setting(saved[k], v) for (k, v) in expected)
+same_setting(saved, expected::AbstractVector) = saved isa AbstractVector && length(saved) == length(expected) &&
+    all(same_setting(x, y) for (x, y) in zip(saved, expected))
+
+function check_funding_metadata(cfg, meta)
+    revision = get(meta, "revision", "unknown")
+    if cfg["family"] == "net"
+        same_setting(get(meta, "network_funding", nothing), network_funding(cfg)) ||
+            throw(ArgumentError("Missing or incompatible network funding policy. Replay with the recorded revision $revision."))
+    elseif haskey(meta, "network_funding")
+        throw(ArgumentError("Unexpected network funding policy for a simple run."))
+    end
+    if explicit_funding(cfg) || haskey(meta, "group_funding")
+        same_setting(get(meta, "group_funding", nothing), funding_metadata(cfg)) ||
+            throw(ArgumentError("Missing or incompatible group funding metadata. Replay with the recorded revision $revision."))
+    end
+    return nothing
+end
 
 """Verify archived inputs and any retained outputs before creating the destination."""
 function replay_inputs(src, dir, cfg, meta)
@@ -73,6 +107,7 @@ function replay_inputs(src, dir, cfg, meta)
     if !same_setting(get(meta, "model_rng", nothing), model_rng_metadata(cfg))
         throw(ArgumentError("Missing or incompatible model RNG metadata. Replay with the recorded revision $revision."))
     end
+    check_funding_metadata(cfg, meta)
 
     # A nested destination would modify the source, even through a symlink.
     parent = dirname(dir)
@@ -83,8 +118,6 @@ function replay_inputs(src, dir, cfg, meta)
         throw(ArgumentError("Choose a --run-dir outside the source run $src"))
 
     if cfg["family"] == "net"
-        same_setting(get(meta, "network_funding", nothing), NETWORK_FUNDING) ||
-            throw(ArgumentError("Missing or incompatible network funding policy. Replay with the recorded revision $revision."))
         path = joinpath(src, "network.csv")
         cfg["net"] == "network.csv" && isfile(path) && !islink(path) ||
             throw(ArgumentError("Replay requires the archived network at $path"))
@@ -112,7 +145,7 @@ function run_metadata(spec)
     revision, dirty = git_info()
     manifest = joinpath(ROOT, "Manifest.toml")
     cfg = spec.config
-    return Dict{String,Any}(
+    meta = Dict{String,Any}(
         "run_id" => basename(spec.dir), "started_utc" => now(UTC), "status" => "running",
         "preset" => cfg["preset"], "source" => spec.source, "overrides" => spec.overrides,
         "revision" => revision, "dirty" => dirty,
@@ -125,14 +158,17 @@ function run_metadata(spec)
         "graph" => Dict{String,Any}("source" => get(cfg, "net", "none"),
             "seed" => get(cfg, "graph_seed", cfg["family"] == "net" ? "unknown" : "none")),
         "elapsed_seconds" => Dict{String,Float64}())
+    cfg["family"] == "net" && (meta["network_funding"] = network_funding(cfg))
+    explicit_funding(cfg) && (meta["group_funding"] = funding_metadata(cfg))
+    return meta
 end
 
 """Create an exclusive run directory. The completion record is written last."""
 function structured(spec)
+    check_scheduled_groups(spec.config)
     dir = spec.dir
     ispath(dir) && throw(ArgumentError("Run directory already exists: $dir"))
     meta = run_metadata(spec)
-    spec.config["family"] == "net" && (meta["network_funding"] = NETWORK_FUNDING)
     isnothing(spec.replay) || (meta["replay"] = copy(spec.replay))
     mkpath(dirname(dir))
     mkdir(dir)

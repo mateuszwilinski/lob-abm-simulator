@@ -18,6 +18,7 @@ using .SimpleABM: Experiments
     include("test_integration.jl")
     include("test_experiments.jl")
     include("test_replay.jl")
+    include("test_group_config.jl")
     include("test_classification.jl")
     include("test_reproducibility.jl")
     include("test_diagnostics.jl")
@@ -36,4 +37,5 @@ using .SimpleABM: Experiments
     include("accounting/exact_funding.jl")
     include("accounting/settlement.jl")
     include("accounting/opening.jl")
+    include("accounting/group_exchange.jl")
 end

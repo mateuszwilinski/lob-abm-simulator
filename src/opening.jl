@@ -40,17 +40,49 @@ function opening_reserve!(ledger::Ledger, o)
         opening_error(o, amount, "available=$(available(a, o.is_bid))")
 end
 
+# Only needed on a deferral. The caller supplies complete, sampler-eligible
+# groups in configuration order. Never infer membership from account values.
+function opening_groups(l, groups, orders)
+    groups isa AbstractVector || throw(ArgumentError("Missing opening group provenance"))
+    labels = Set{String}()
+    owner_group = Dict{Int,Int}()
+    members = Vector{Int}[]
+    for (i, group) in enumerate(groups)
+        group isa Pair && first(group) isa String && !isempty(first(group)) &&
+            last(group) isa AbstractVector && !(first(group) in labels) ||
+            throw(ArgumentError("Invalid or duplicate opening group"))
+        push!(labels, first(group))
+        ids = Int[]
+        for id in last(group)
+            id isa Int && haskey(l.owners,id) && !haskey(owner_group,id) ||
+                throw(ArgumentError("Invalid opening group membership for owner $id"))
+            owner = l.owners[id]
+            owner isa Union{MarketMaker,MarketTaker} &&
+                throw(ArgumentError("Ineligible opening owner $id in group $(first(group))"))
+            owner_group[id] = i
+            haskey(l.accounts,id) && push!(ids, id)
+        end
+        push!(members, sort!(ids))
+    end
+    for o in orders
+        haskey(l.accounts,o.agent) && !haskey(owner_group,o.agent) &&
+            throw(ArgumentError("Missing eligible opening group for owner $(o.agent)"))
+    end
+    return (; groups, owner_group, members)
+end
+
 # Exact sums for diagnostics only. A failed greedy assignment need not
 # indicate insufficient aggregate endowments.
-function allocation_error(l, orders, o, amount, seed, tick)
+function allocation_error(l, orders, o, amount, seed, tick, label, ids)
     bid = o.is_bid
-    free = [available(a, bid) for a in values(l.accounts)]
+    accounts = [l.accounts[id] for id in ids]
+    free = [available(a, bid) for a in accounts]
     total = sum(a -> bid ? money_value(a.free_cash) + money_value(a.reserved_cash) :
-                 big(a.free_shares) + a.reserved_shares, values(l.accounts))
+                 big(a.free_shares) + a.reserved_shares, accounts)
     needed = sum(big(required_value(requirement(l, x))) for x in orders
-                 if x.is_bid == bid && haskey(l.accounts, x.agent))
+                 if x.is_bid == bid && x.agent in ids)
     reason = needed > total ? "aggregate insufficiency" : "no feasible owner after protecting originals"
-    opening_error(o, amount, "seed=$seed, tick=$tick, max_free=$(maximum(free)), " *
+    opening_error(o, amount, "seed=$seed, tick=$tick, group=$label, max_free=$(maximum(free)), " *
                   "total_required=$needed, total_endowment=$total ($reason)")
 end
 
@@ -60,15 +92,17 @@ function reassign_deferred!(final, original, l, indices, eligible, seed, tick)
     sort!(indices; lt=(x, y) -> x[2] == y[2] ? x[1] < y[1] : isless(y[2], x[2]))
     for (i, amount) in indices
         o = original[i]
-        ids = copy(eligible)
+        group = eligible.owner_group[o.agent]
+        ids = copy(eligible.members[group])
         shuffle!(Xoshiro(UInt64[0x4c4f424f50454e52, 1, seed, o.id]), ids)
         k = findfirst(id -> reserve_opening!(l.accounts[id], amount), ids)
-        k === nothing && allocation_error(l, original, o, amount, seed, tick)
+        k === nothing && allocation_error(l, original, o, amount, seed, tick,
+                                          first(eligible.groups[group]), ids)
         final[i] = LimitOrder(o.price, o.size, o.is_bid, o.id, ids[k], o.symbol)
     end
 end
 
-function allocate_opening!(l::Ledger{C,M}, orders, seed, tick) where {C,M}
+function allocate_opening!(l::Ledger{C,M}, orders, seed, tick, groups) where {C,M}
     bids = Tuple{Int,M}[]
     asks = Tuple{Int,Int}[]
     for (i, o) in enumerate(orders)
@@ -79,7 +113,7 @@ function allocate_opening!(l::Ledger{C,M}, orders, seed, tick) where {C,M}
         push!(o.is_bid ? bids : asks, (i, amount))
     end
     isempty(bids) && isempty(asks) && return orders
-    eligible = sort!(collect(keys(l.accounts)))
+    eligible = opening_groups(l, groups, orders)
     final = copy(orders)
     reassign_deferred!(final, orders, l, bids, eligible, seed, tick)
     reassign_deferred!(final, orders, l, asks, eligible, seed, tick)
@@ -88,7 +122,7 @@ end
 
 # Private batch boundary for freshly generated orders after quote repair.
 # Finish all checks on private state. Only then publish in original FIFO.
-function seed_generated!(book::Book, agents::Dict{Int,Agent}, orders::Vector, seed; reassign=true)
+function seed_generated!(book::Book, agents::Dict{Int,Agent}, orders::Vector, seed; groups=nothing)
     book.seeding || throw(ArgumentError("Seeding is closed for this book"))
     binding = prepare_empty(book, agents)
     best_bid, best_ask = -Inf, Inf
@@ -109,13 +143,7 @@ function seed_generated!(book::Book, agents::Dict{Int,Agent}, orders::Vector, se
     end
     best_bid < best_ask || throw(ArgumentError("Locked or crossed generated book"))
     if binding.ledger !== nothing
-        if reassign
-            orders = allocate_opening!(binding.ledger, orders, seed, book.tick_size)
-        else
-            for o in orders
-                opening_reserve!(binding.ledger, o)
-            end
-        end
+        orders = allocate_opening!(binding.ledger, orders, seed, book.tick_size, groups)
     end
     publish_binding!(book, agents, binding)
     for o in orders
