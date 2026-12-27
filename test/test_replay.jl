@@ -139,6 +139,8 @@
             @test run["status"] == "complete" && run["replay"]["outcome"] == "matched"
             @test run["replay"]["source_run"] == src
             @test run["model_rng"] == policy
+            @test Set(keys(run["replay"])) == Set(["source_run", "source_revision",
+                "config_sha256", "expected_sha256", "outcome"])
             @test keys(run["replay"]["expected_sha256"]) == keys(files)
             @test_throws ArgumentError driver(args)  # Destination exists.
             @test snapshot(src) == original

@@ -202,7 +202,10 @@ function structured(spec)
     dir = spec.dir
     ispath(dir) && throw(ArgumentError("Run directory already exists: $dir"))
     meta = run_metadata(spec)
-    isnothing(spec.replay) || (meta["replay"] = copy(spec.replay))
+    if !isnothing(spec.replay)
+        # Pin the group digest between checks without extending the replay TOML.
+        meta["replay"] = delete!(copy(spec.replay), "groups_sha256")
+    end
     mkpath(dirname(dir))
     mkdir(dir)
     record = joinpath(dir, "metadata.toml")
