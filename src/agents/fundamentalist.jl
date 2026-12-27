@@ -96,7 +96,7 @@ function action!(agent::Fundamentalist, book::Book, agents::Dict{Int64, Agent},
         cancel_inconsistent_orders!(agent, book, is_bid, params, simulation, expected_price)
 
         # pass new limit order
-        propose!(msgs, book, order, agents, simulation, params, agent.horizon)
+        @inline propose!(msgs, book, order, agents, simulation, params, agent.horizon)
 
         # agent sends next order message
         renewal = self_msg(msg, agent.limit_rate, streams.limit_clock)
