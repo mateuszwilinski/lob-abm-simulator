@@ -130,19 +130,14 @@ a dash for missing fields. Stream hashes use owner ID (book first), role and
 cancellation target and propagation roles. The full model digest also covers
 these endogenous roles. The tie stream is listed separately.
 
-## Historical assertions for the next implementation
+## Historical assertions
 
-Keep today's expectations for historical runs. When funding changes, revisit
-
-* `test_reproducibility.jl:58–60` for one distinct account per trader and
-  post-seeding free balances. Keep between-run isolation.
-* `test_scheduler.jl:198` for shares reserved by both opening sellers.
-* `test_scheduler_trading.jl:53–55,79–80` for the deliberately pooled fixture.
-  Check each funded owner and the self-fill separately while preserving the
-  update order and the reader's view of settled credits.
-* `test_prices.jl:100–104` if the raw helper or monetary representation changes.
-  The canonical bid must still permit nine shares. Preserve the suppression
-  and ID checks.
+The original 1.4a fixtures are at `d20925002be82e5f7fbd596efb89e01749ca58cb`.
+In 1.4c `test_reproducibility.jl` checks distinct accounts and balances
+after opening. The terminal sweep in `test_scheduler.jl` deducts the opening
+asks from each seller's shares. The readers in `test_scheduler_trading.jl`
+check individual settled balances with the same fills and self-trade.
+The `test_prices.jl` affordability boundary still permits nine shares.
 
 The other five strategies use exchange calls without NetTrader budget handling.
 This includes maker replacement, taker chunks and the heterogeneous agents'

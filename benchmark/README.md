@@ -1,7 +1,11 @@
 # Desktop measurements
 
-See [exchange settlement](SETTLEMENT.md) for the live accounting checks,
-fixed-flow replay, operation benchmarks and historical funding comparisons.
+See [exchange settlement](SETTLEMENT.md) for per-owner accounting checks,
+fixed-flow replay, operation benchmarks and [historical funding
+commands](SETTLEMENT.md#archived-controls). Since 1.4c each NetTrader
+finances opening orders from its full individual endowment. Network
+population changes also change aggregate resources. Compare activity counts
+alongside runtimes, especially when comparing to a pooled revision.
 
 Run from the repository root with the committed manifest and Julia 1.12.4. Use
 one Julia thread and one case at a time. Every invocation requires a new output

@@ -5,11 +5,10 @@
 > historical Float64 funding path. The current exchange uses exact accounts.
 > See [settlement checks and extraction instructions](SETTLEMENT.md).
 
-**Live behaviour is unchanged.** NetTrader still calls the historical
-`available_budget` and uses its original pooled Float64 settlement.
-The new internal functions quote a maximum. They never reserve, submit,
-refund or settle. A future strategy may downsize while a direct API may
-reject an oversized request. Do not send an exact quote to the old ledger.
+**At 1.4b-I**, NetTrader called `available_budget` and used pooled Float64
+settlement. The exact functions quoted a maximum without reserving or
+settling funds. Exchange enforcement began in 1.4b-II. Since 1.4c each
+NetTrader also finances its own opening orders.
 
 ## Calling the package code
 

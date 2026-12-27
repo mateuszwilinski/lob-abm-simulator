@@ -78,7 +78,9 @@ end
 function record!(st,model,audit=nothing)
     tape=Step[]
     credits=B.Fill[]
+    seeds=sort!([S.order_state(o) for a in values(st.agents) for o in values(a.orders)];by=first)
     nextid=st.params["first_id"]
+    @assert first.(seeds)==1:length(seeds) && st.book.highest_id==nextid-1==length(seeds)
     function selected(e,rank,eligible,choice)
         m=e.message
         if e.key[2]==0
@@ -114,7 +116,7 @@ function record!(st,model,audit=nothing)
         tape[i],j=consume(events,j,tape[i])
     end
     @assert j==length(events)+1 && L.pending_credits(st.book)==0
-    return (; tape,events,credits,account=L.account_state(st.book,1),st,last_id=nextid,result)
+    return (; tape,events,credits,seeds,accounts=accounts(st),st,last_id=nextid,result)
 end
 
 capture(cfg)=record!(X.setup(cfg),Ref{Any}())
@@ -124,17 +126,25 @@ include("settlement_checks.jl")
 function network_pass(dir,cfg,case,pass)
     rs,model=Ref{Any}(),Ref{Any}()
     st=X.setup(cfg;capture=x->(rs[]=x))
-    pool=st.agents[1].budget
-    @assert all(a.budget===pool for a in values(st.agents))
-    @assert all(a===st.book.ledger.accounts[1] for a in values(st.book.ledger.accounts))
+    budgets=Base.IdSet()
+    bound=Base.IdSet()
+    for (id,trader) in st.agents
+        account=st.book.ledger.accounts[id]
+        @assert account===trader.budget.account
+        push!(budgets,trader.budget)
+        push!(bound,account)
+    end
+    @assert length(budgets)==length(bound)==length(st.agents)
     initial=B.econ(st)
     B.ownership(st)
-    opening=L.account_state(st.book,1)
+    opening=accounts(st)
     if pass=="observed"
-        audit=Audit(case,opening)
+        audit=begin_audit(dir,cfg,st)
         run=@timed record!(st,model,audit)
-        check=@timed reconcile!(dir,audit,run.value)
+        GC.gc()
+        check=@timed reconcile!(dir,audit,opening,run.value)
         S.record(dir,(;pass),"reconcile",check)
+        GC.gc()
         result=run.value.result
     else
         run=@timed if pass=="capture"
@@ -148,7 +158,7 @@ function network_pass(dir,cfg,case,pass)
     @assert L.pending_credits(st.book)==0
     sig=H.signatures(cfg,st,result,initial)
     X.save_toml(joinpath(dir,pass=="observed" ? "audit.toml" : pass*".toml"),sig)
-    balances=Dict("opening"=>report(opening),"terminal"=>report(L.account_state(st.book,1)))
+    balances=Dict("opening"=>report(opening),"terminal"=>report(accounts(st)))
     X.save_toml(joinpath(dir,pass*"-accounts.toml"),balances)
     if pass in ("capture","observed")
         tails=B.continuations(rs[],model[],st.messages)

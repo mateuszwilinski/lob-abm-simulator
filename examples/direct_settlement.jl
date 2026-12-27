@@ -11,12 +11,19 @@ function main()
     params = Dict("save_events" => false)
     ask = LimitOrder(book, 100.0, 1, false, 1, 1)
     bid = LimitOrder(book, 105.0, 2, true, 2, 2)
-    @assert isempty(pass_order!(book, ask, agents, sim, params))
+    # The opening ask reserves the seller's only share.
+    seed_order!(book, ask, agents)
+    seller = account_state(book, 1)
+    @assert seller.free_shares == 0 && seller.reserved_shares == 1
+    @assert account_state(book, 2).free_cash == 205
+    @assert pending_credits(book) == 0
     replies = pass_order!(book, bid, agents, sim, params)
 
     # One unit executes at 100. The other rests with 105 reserved.
     @assert pending_credits(book) == 1
+    @assert account_state(book, 1).reserved_shares == 0
     @assert account_state(book, 1).pending_cash == 100
+    @assert account_state(book, 2).free_cash == 0
     @assert account_state(book, 2).reserved_cash == 105
     for msg in replies
         settle_update!(book, agents[msg["recipient"]], msg)

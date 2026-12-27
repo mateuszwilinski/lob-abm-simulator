@@ -5,6 +5,7 @@ using LOBABMSimulator
 function main()
     agents = Dict{Int, Agent}()
     for id in 1:4
+        # Each NetTrader owns its entire endowment. Never reuse another trader's Budget.
         budget = Budget(500, 50_000.0)
         agents[id] = NetTrader(id, 2.0, 4.0, 12.0, 40.0, 1.0, 2, 0.5, budget)
     end
@@ -28,6 +29,12 @@ function main()
         "snapshots" => false,
     )
     result = run_simulation(agents, book, EventCalendar(), params)
+    # Open orders still belong to their owners. Include their exact reserves
+    # when reconciling total wealth after the final passive credits arrive.
+    balances = [account_state(book, id) for id in keys(agents)]
+    @assert pending_credits(book) == 0
+    @assert sum(a.free_cash + a.reserved_cash for a in balances) == 4 * 50_000
+    @assert sum(a.free_shares + a.reserved_shares for a in balances) == 4 * 500
     events = result["events"]
     executions = count(event -> event.type == 4, events)
     println(length(events), " events including ", executions, " executions")

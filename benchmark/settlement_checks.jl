@@ -1,270 +1,321 @@
-# Only for the single-account historical network experiments. Cash is
-# independently interpreted as rational cents on D or exact stored bits on Z.
+# Independent ownership audit for the bounded D, FIFO and zero-tick Z fixtures.
+# Decimal keys are reconstructed from cents. Q(Float64) means the exact
+# stored binary value. Use the same six assets as the public accessor.
 unit(p,decimal) = decimal ? Q(B.price_ct(p)//100) : Q(p)
-report(a) = Dict{String,Any}(string(k)=>(v isa Int ? v : string(v)) for (k,v) in pairs(a))
-wealth(a) = (a.free_cash+a.reserved_cash+a.pending_cash,
-             a.free_shares+a.reserved_shares+a.pending_shares)
-fields(e) = (e.time,e.type,e.order_id,e.size,e.price,e.direction,e.agent_id,e.cross_order,e.cross_agent)
+accounts(st) = Dict(id => L.account_state(st.book,id) for id in keys(st.agents))
+function report(states)
+    io=IOBuffer()
+    for id in sort!(collect(keys(states)))
+        println(io,join((id,values(states[id])...),','))
+    end
+    r=Dict{String,Any}("owners"=>length(states),"sha256"=>B.digest(take!(io)))
+    for k in keys(first(values(states)))
+        v=sum(s->s[k],values(states))
+        r[string(k)]=v isa Int ? v : string(v)
+    end
+    return r
+end
 
-Base.@kwdef mutable struct Audit{T}
+# Rebuild wealth from signed fills. Rebuild commitments and pending receipts
+# separately, then derive the amount the owner is free to spend.
+mutable struct Position
+    cash::Q
+    shares::Int
+    bids::Q
+    asks::Int
+    due_cash::Q
+    due_shares::Int
+end
+function balance(a)
+    return (; free_cash=a.cash-a.bids-a.due_cash,free_shares=a.shares-a.asks-a.due_shares,
+        reserved_cash=a.bids,reserved_shares=a.asks,pending_cash=a.due_cash,pending_shares=a.due_shares)
+end
+function reserve!(a,bid,qty,price,decimal)
+    if bid
+        a.bids+=qty*unit(price,decimal)
+    else
+        a.asks+=qty
+    end
+end
+
+Base.@kwdef mutable struct Audit
+    dir::String
     decimal::Bool
-    split::Int
-    opening::T
-    before::T
-    balances::Vector{T} = T[]
-    predictions::Vector{NamedTuple} = NamedTuple[]
-    fills::Vector{B.Fill} = B.Fill[]
-    sources::Dict{Tuple{Int,String},Vector{NamedTuple}} = Dict{Tuple{Int,String},Vector{NamedTuple}}()
-    counts::S.SchedulerCounts = S.SchedulerCounts()
-    prefix::IOBuffer = IOBuffer()
-    all::IOBuffer = IOBuffer()
-    claims::Int = 0
-    peak::Int = 0
-    checks::Int = 0
-    scratch::Int = 0
-    growth::Int = 0
-    wide::Int = 0
-end
-Audit(case,opening) = Audit{typeof(opening)}(; decimal=case!="Z",
-    split=case=="D" ? 19758 : case=="FIFO" ? 14915 : typemax(Int),opening,before=opening)
-
-function check_book!(audit,st)
-    B.ownership(st)
-    bid=zero(Q)
-    ask=0
-    for (p,level) in st.book.bids
-        bid+=unit(p,audit.decimal)*sum(get_size,level)
-    end
-    for level in values(st.book.asks)
-        ask+=sum(get_size,level)
-    end
-    @assert (bid,ask)==(audit.before.reserved_cash,audit.before.reserved_shares)
-    audit.checks+=1
+    cash::Q
+    shares::Int
+    owners::Dict{Int,Position}
+    examples::Set{NamedTuple}=Set{NamedTuple}()
+    touched::Vector{Int}=Int[]
+    submitted::Vector{Int}=Int[]
+    fills::Vector{B.Fill}=B.Fill[]
+    sizes::Dict{NamedTuple,Int}=Dict{NamedTuple,Int}()
+    sources::Dict{Tuple{Int,String},Vector{NamedTuple}}=Dict{Tuple{Int,String},Vector{NamedTuple}}()
+    counts::S.SchedulerCounts=S.SchedulerCounts()
+    marks::Tuple=()
+    claims::Int=0
+    peak::Int=0
+    checks::Int=0
+    comparisons::Int=0
+    proposals::IOBuffer=IOBuffer()
 end
 
-# Reconcile immediately after every activation, including each individual
-# settlement while other claims can still be outstanding.
+function begin_audit(dir,cfg,st)
+    g=only(cfg["groups"])
+    decimal=cfg["tick_size"]==0.01
+    @assert decimal || cfg["tick_size"]==0.0
+    cash,shares=unit(g["money"],decimal),g["shares"]
+    owners=Dict(id=>Position(cash,shares,0,0,0,0) for id in keys(st.agents))
+    for (id,trader) in st.agents, o in values(trader.orders)
+        reserve!(owners[id],o.is_bid,get_size(o),o.price,decimal)
+    end
+    a=Audit(;dir,decimal,cash,shares,owners)
+    checkpoint!(a,st)
+    return a
+end
+
+function check_owner!(a,st,id)
+    expected=balance(a.owners[id])
+    actual=L.account_state(st.book,id)
+    @assert actual==expected && all(>=(0),values(actual)) (a.counts.processed,id,expected,actual)
+    a.comparisons+=1
+    return actual
+end
+
+# Recount every owner's resting bids and asks at settled boundaries, including
+# opening and termination. Each pair of signed transfers conserves both assets
+# even between these full checks and while receipts are in transit.
+function checkpoint!(a,st)
+    @assert L.pending_credits(st.book)==a.claims==0
+    live=B.ownership(st)
+    cash=zero(Q)
+    shares=0
+    min_free=a.cash
+    min_shares=a.shares
+    for (id,trader) in st.agents
+        s=check_owner!(a,st,id)
+        bid=zero(Q)
+        ask=0
+        for o in values(trader.orders)
+            if o.is_bid
+                bid+=unit(o.price,a.decimal)*get_size(o)
+            else
+                ask+=get_size(o)
+            end
+        end
+        @assert (s.reserved_cash,s.reserved_shares)==(bid,ask)
+        @assert iszero(s.pending_cash) && iszero(s.pending_shares)
+        cash+=bid+s.free_cash
+        shares+=ask+s.free_shares
+        min_free=min(min_free,s.free_cash)
+        min_shares=min(min_shares,s.free_shares)
+    end
+    n=length(st.agents)
+    @assert cash==a.cash*n && shares==a.shares*n
+    S.append_row(joinpath(a.dir,"settlement.csv"),(;decisions=length(a.submitted),
+        activations=a.counts.processed,checks=a.comparisons,owners=n,live,min_free,min_shares,
+        cash,shares,cash_error=cash-a.cash*n,share_error=shares-a.shares*n))
+    a.checks+=1
+end
+
+# Derive expected receipts at execution. Their transfer to free assets must
+# wait until the corresponding notification is actually delivered.
+function execution!(a,d,price,qty,order,owner)
+    buyer,seller=d.buy ? (d.owner,owner) : (owner,d.owner)
+    cost=unit(price,a.decimal)*qty
+    b,s=a.owners[buyer],a.owners[seller]
+    b.cash-=cost
+    b.shares+=qty
+    s.cash+=cost
+    s.shares-=qty
+    if d.buy
+        s.asks-=qty
+        s.due_cash+=cost
+    else
+        b.bids-=cost
+        b.due_shares+=qty
+    end
+    push!(a.touched,owner)
+    push!(a.fills,(d.time,order,owner,price,qty,!d.buy))
+    a.claims+=1
+end
+
 function progress!(a,st,stage,msg,added,depth)
     a.counts(stage,msg,added,depth)
     stage==:processed || return
-    b=st.book
-    state=L.account_state(b,1)
-    n=L.pending_credits(b)
-    @assert all(>=(0),values(state)) && wealth(state)==wealth(a.opening)
     if msg["activation_priority"]==0
-        prev=a.before
-        shares=msg["is_bid"] ? msg["exec_size"] : 0
-        cash=msg["is_bid"] ? zero(Q) : unit(msg["exec_price"],a.decimal)*msg["exec_size"]
-        @assert prev.pending_cash-cash==state.pending_cash && prev.free_cash+cash==state.free_cash
-        @assert prev.pending_shares-shares==state.pending_shares && prev.free_shares+shares==state.free_shares
-        @assert (prev.reserved_cash,prev.reserved_shares)==(state.reserved_cash,state.reserved_shares)
-        @assert a.claims==n+1
+        fill=a.fills[length(a.fills)-a.claims+1]
+        @assert B.fillkey(msg)==fill
+        _,_,id,price,qty,bid=fill
+        x=a.owners[id]
+        if bid
+            x.due_shares-=qty
+        else
+            x.due_cash-=unit(price,a.decimal)*qty
+        end
+        a.claims-=1
+        check_owner!(a,st,id)
     else
-        @assert a.claims==0
-        a.peak=max(a.peak,n)
+        for id in a.touched
+            check_owner!(a,st,id)
+        end
+        empty!(a.touched)
+        a.peak=max(a.peak,a.claims)
     end
-    s=length(b.ledger.scratch.prices.ref.mem)
-    if s>a.scratch
-        a.growth+=1
-        a.scratch=s
-    end
-    account=b.ledger.accounts[1]
-    a.wide+=any(L.iswide,(account.free_cash,account.reserved_cash,account.pending_cash))
-    a.before=state
-    a.claims=n
+    @assert L.pending_credits(st.book)==a.claims
 end
 
 function observe_inputs!(a,tape,stage,id,action,t,renewal,marks)
     if stage==:start
         a.sources[id,action]=NamedTuple[]
     else
-        @assert stage==:attempt
         d=last(tape)
-        @assert (id,t)==(d.owner,d.time)
-        if action=="CANCEL_ORDER"
-            @assert d.id==0 && isempty(marks)
-        else
-            p=last(a.predictions)
-            @assert p.source && d.id>0 && p.marks===marks
-        end
+        @assert stage==:attempt && (id,t)==(d.owner,d.time) && a.marks===marks
     end
     push!(a.sources[id,action],(;t,renewal,marks))
 end
 
-function decision!(a,st,d,p,credits)
-    f=a.before
-    @assert a.claims==0 && f.pending_cash==f.pending_shares==0
-    @assert length(a.fills)==credits
-    length(a.balances)%1000==0 && check_book!(a,st)
-    push!(a.balances,f)
-    if p===nothing
-        push!(a.predictions,(;credits))
-        return
-    end
-    b=st.book
-    if d.id<=a.split
-        println(a.prefix,join((d.id,p.owner,p.t,p.source,p.market,p.bid,p.demand,d.price,p.marks...),','))
-    end
-    println(a.all,join((d.id,p.owner,p.t,p.source,p.market,p.bid,p.demand,d.price,p.marks...),','))
-    # Independent FIFO prefix on the actual live state, including sells.
-    side=d.buy ? b.asks : b.bids
-    limit=p.market ? nothing : unit(d.price,a.decimal)
-    eligible(x) = d.buy ? x<=d.price : p.market ? !isnan(x) : x>=d.price
-    best=d.buy ? b.best_ask : b.best_bid
+# Scan the true extrema independently and take only the required FIFO prefix.
+# A larger sweep uses price-sorted keys, never dictionary traversal.
+function prefix_lots(book,d,market)
+    side=d.buy ? book.asks : book.bids
     lots=Tuple{Float64,Int,Int,Int}[]
     depth=0
-    if eligible(best)
-        for price in sort!(collect(keys(side));rev=!d.buy)
-            eligible(price) || break
-            for o in side[price]
-                push!(lots,(price,get_size(o),o.id,o.agent))
-                depth+=get_size(o)
-                depth>=d.demand && break
-            end
+    best=isempty(side) ? NaN : d.buy ? minimum(keys(side)) : maximum(keys(side))
+    @assert isequal(best,d.buy ? book.best_ask : book.best_bid)
+    eligible(p)=market || (d.buy ? p<=d.price : p>=d.price)
+    if !isempty(side) && eligible(best)
+        for o in side[best]
+            push!(lots,(best,get_size(o),o.id,o.agent))
+            depth+=get_size(o)
             depth>=d.demand && break
         end
-    end
-    offers=((unit(price,a.decimal),n) for (price,n,_,_) in lots)
-    funded=d.buy ? B.BudgetReference.buy_capacity(f.free_cash,d.demand,limit,offers) :
-                    min(f.free_shares,d.demand)
-    # Derive search counts independently for *both* variants on this path.
-    # A failed affordability test visits the first unaffordable lot as well.
-    opportunity=d.buy && !p.market && best<d.price
-    early=opportunity && limit*d.demand<=f.free_cash
-    @assert !early || funded==d.demand
-    left=funded
-    levels=visited=atbest=0
-    lastprice=NaN
-    for (price,n,id,owner) in lots
-        if d.buy
-            visited+=1
-            if price!=lastprice
-                levels+=price!=d.price
-                lastprice=price
+        if depth<d.demand && length(side)>1 && (market || best!=d.price)
+            for price in sort!(collect(keys(side));rev=!d.buy)
+                price==best && continue
+                eligible(price) || break
+                for o in side[price]
+                    push!(lots,(price,get_size(o),o.id,o.agent))
+                    depth+=get_size(o)
+                    depth>=d.demand && break
+                end
+                depth>=d.demand && break
             end
-            price==best && (atbest+=n)
         end
+    end
+    return lots,depth,isempty(side)
+end
+
+function decision!(a,st,d,p,credits)
+    @assert a.claims==0 && length(a.fills)==credits
+    if !isempty(a.submitted) && length(a.submitted)%2000==0
+        checkpoint!(a,st)
+        # Bound transient Rational{BigInt} work in this untimed audit.
+        length(a.submitted)%10000==0 && GC.gc()
+    end
+    push!(a.touched,d.owner)
+    state=check_owner!(a,st,d.owner)
+    @assert state.pending_cash==state.pending_shares==0
+    x=a.owners[d.owner]
+    a.marks=p===nothing ? () : p.marks
+    if d.id==0
+        if d.target!=0
+            o=st.agents[d.owner].orders[d.target]
+            reserve!(x,o.is_bid,-get_size(o),o.price,a.decimal)
+        end
+        push!(a.submitted,0)
+        return
+    end
+    println(a.proposals,join((d.id,d.owner,d.time,p.source,p.market,p.bid,p.demand,d.price,p.marks...),','))
+    lots,depth,absent=prefix_lots(st.book,d,p.market)
+    limit=p.market ? nothing : unit(d.price,a.decimal)
+    offers=((unit(price,a.decimal),n) for (price,n,_,_) in lots)
+    funded=d.buy ? B.BudgetReference.buy_capacity(state.free_cash,d.demand,limit,offers) :
+                   min(state.free_shares,d.demand)
+    push!(a.submitted,funded)
+    left=funded
+    filled=self_fills=self_units=0
+    for (price,n,id,owner) in lots
+        left==0 && break
         q=min(left,n)
-        q>0 && push!(a.fills,(d.time,id,owner,price,q,!d.buy))
+        execution!(a,d,price,q,id,owner)
+        filled+=1
+        if owner==d.owner
+            self_fills+=1
+            self_units+=q
+        end
         left-=q
-        (q<n || funded==d.demand && left==0) && break
     end
     @assert funded-left==min(funded,depth)
-    scan=d.buy && !isempty(lots) && length(side)>1 && best!=d.price &&
-         atbest<d.demand && funded>=atbest
-    k=a.split==typemax(Int) ? 103 : a.split
-    trace=abs(d.id-k)<=1 ? (; best_bid=b.best_bid,best_ask=b.best_ask,
-        offers=join(("$(price)x$n" for (price,n,_,_) in lots),'|')) : nothing
-    push!(a.predictions,(;credits,p.source,p.marks,depth,absent=isempty(side),funded,
-        opportunity,early,scan,keys=scan ? length(side) : 0,levels,visited,trace))
+    resting=p.market ? 0 : left
+    resting>0 && reserve!(x,d.buy,resting,d.price,a.decimal)
+    outcome=funded==0 ? "zero" : funded==d.demand ? "full" : "reduced"
+    group=(;origin=p.source ? "source" : "follower",side=d.buy ? "buy" : "sell",
+            kind=p.market ? "market" : "limit",outcome)
+    key=(;group...,requested=d.demand,affordable=funded,submitted=funded,executed=funded-left,
+        resting,expired=left-resting,absent,insufficient_depth=depth<d.demand,
+        cash=d.buy && funded<(p.market ? min(d.demand,depth) : d.demand),
+        inventory=!d.buy && funded<d.demand,filled,self_fills,self_units)
+    a.sizes[key]=get(a.sizes,key,0)+1
+    if group ∉ a.examples
+        push!(a.examples,group)
+        S.append_row(joinpath(a.dir,"trace.csv"),(;d.id,d.owner,t=d.time,group...,d.demand,d.price,
+            state.free_cash,state.free_shares,offers=join(("$(price)x$n" for (price,n,_,_) in lots),'|'),
+            expected=funded))
+    end
 end
 
-function write_trace(dir,d,p,f,rows)
-    S.append_row(joinpath(dir,"trace.csv"),(;d.id,d.owner,t=d.time,p.source,market=isinf(d.price),
-        d.buy,d.demand,d.price,p.trace.best_bid,p.trace.best_ask,f.free_cash,f.free_shares,
-        p.trace.offers,expected=p.funded,d.submitted,events=join((join(fields(e),' ') for e in rows),'|')))
+# A second calculation from actual event rows checks terminal transfers and
+# exports signed owner flows for independent reconciliation outside Julia.
+function write_holdings(dir,a,opening,run)
+    paid=Dict(id=>zero(Q) for id in keys(opening))
+    received=copy(paid)
+    bought=Dict(id=>0 for id in keys(opening))
+    sold=copy(bought)
+    for e in run.events
+        e.type==4 || continue
+        buyer,seller=e.direction==-1 ? (e.agent_id,e.cross_agent) : (e.cross_agent,e.agent_id)
+        cost=unit(e.price,a.decimal)*e.size
+        paid[buyer]+=cost
+        received[seller]+=cost
+        bought[buyer]+=e.size
+        sold[seller]+=e.size
+    end
+    open(joinpath(dir,"holders.csv"),"w") do io
+        println(io,"phase,owner,free_cash,free_shares,reserved_cash,reserved_shares,pending_cash,pending_shares,paid,received,bought,sold")
+        for (phase,states) in (("opening",opening),("terminal",run.accounts))
+            for id in sort!(collect(keys(states)))
+                s=states[id]
+                outflow,inflow,purchases,sales=phase=="opening" ? (0,0,0,0) :
+                    (paid[id],received[id],bought[id],sold[id])
+                @assert s.free_cash+s.reserved_cash==a.cash-outflow+inflow
+                @assert s.free_shares+s.reserved_shares==a.shares+purchases-sales
+                @assert s.pending_cash==s.pending_shares==0
+                println(io,join((phase,id,values(s)...,outflow,inflow,purchases,sales),','))
+            end
+        end
+    end
 end
 
-function reconcile!(dir,a,run)
-    (;tape,events,credits,result,st)=run
+function reconcile!(dir,a,opening,run)
+    (;tape,credits,result,st)=run
     @assert credits==a.fills
     c=a.counts
     @assert c.processed==c.dequeued==length(tape)+length(credits)
     @assert c.enqueued==c.processed+length(st.messages)==st.messages.sequence
-    @assert c.self_orders+c.propagated==count(d->d.id!=0,tape)
-    @assert length(a.sources)==3*length(st.agents)
-    @assert a.before.pending_cash==a.before.pending_shares==a.claims==0
-    check_book!(a,st)
-    push!(a.balances,a.before)
-    @assert a.opening.free_cash==500000 && a.opening.free_shares==5000
-    @assert !a.decimal || (a.opening.reserved_cash==465563//100 && a.opening.reserved_shares==52)
-    bid,ask=a.opening.reserved_cash,a.opening.reserved_shares
-    counts=Dict{NamedTuple,Int}()
-    j=1
-    prefix=IOBuffer()
-    history=IOBuffer()
-    hit=false
-    posted_bids=removed_bids=passive_asks=0
+    @assert c.self_orders+c.propagated==count(d->d.id!=0,tape)==sum(values(a.sizes))
+    @assert length(a.sources)==3*length(st.agents) && a.claims==0
+    @assert length(tape)==length(a.submitted)
     for (i,d) in enumerate(tape)
-        p=a.predictions[i]
-        f=a.balances[i]
-        _,next=consume(events,j,d)
-        rows=@view events[j:next-1]
-        d.id==a.split && (hit=true)
-        traded=self_fills=self_units=filled=0
-        for e in rows
-            hit || println(prefix,join(fields(e),','))
-            if e.type==4
-                filled+=1
-                traded+=e.size
-                passive_asks+=e.direction==1
-                if e.agent_id==e.cross_agent
-                    self_fills+=1
-                    self_units+=e.size
-                end
-            end
-            # Reconstruct the entire reserve state from the opening,
-            # execution, cancellation and limit-remainder events alone.
-            e.type==0 && continue
-            sign=e.type==1 ? 1 : -1
-            if e.direction==-1
-                posted_bids+=sign==1 && e.size>0
-                removed_bids+=e.type==3
-                bid+=sign*e.size*unit(e.price,a.decimal)
-            else
-                ask+=sign*e.size
-            end
-        end
-        nextcredits=i==length(tape) ? length(credits) : a.predictions[i+1].credits
-        @assert nextcredits-p.credits==filled
-        if d.id!=0
-            @assert d.submitted==p.funded (d,p,f)
-            @assert traded==min(d.submitted,p.depth)
-            market=isinf(d.price)
-            posted=market ? 0 : d.submitted-traded
-            outcome=d.submitted==0 ? "zero" : d.submitted==d.demand ? "full" : "reduced"
-            key=(;origin=p.source ? "source" : "follower",side=d.buy ? "buy" : "sell",
-                kind=market ? "market" : "limit",outcome,requested=d.demand,affordable=p.funded,
-                d.submitted,executed=traded,resting=posted,expired=d.submitted-traded-posted,
-                p.absent,insufficient_depth=p.depth<d.demand,
-                cash=d.buy && p.funded<(market ? min(d.demand,p.depth) : d.demand),
-                inventory=!d.buy && p.funded<d.demand,filled,self_fills,self_units)
-            counts[key]=get(counts,key,0)+1
-            p.trace===nothing || write_trace(dir,d,p,f,rows)
-        end
-        after=a.balances[i+1]
-        @assert (bid,ask)==(after.reserved_cash,after.reserved_shares)
-        @assert (bid+after.free_cash,ask+after.free_shares)==wealth(a.opening)
-        println(history,join((i,d.time,d.owner,d.id,d.target,d.submitted,values(after)...),','))
-        j=next
+        @assert d.submitted==a.submitted[i] (i,d,a.submitted[i])
     end
-    @assert j==length(events)+1
-    B.write_counts(joinpath(dir,"sizes.csv"),counts)
-    for indices in Iterators.partition(eachindex(a.balances),1000)
-        batch=@view a.balances[indices]
-        S.append_row(joinpath(dir,"settlement.csv"),(;first=first(indices)-1,last=last(indices)-1,
-            min_free=minimum(f->f.free_cash,batch),min_shares=minimum(f->f.free_shares,batch),
-            max_cash_error=maximum(f->abs(wealth(f)[1]-wealth(a.opening)[1]),batch),
-            max_share_error=maximum(f->abs(wealth(f)[2]-wealth(a.opening)[2]),batch)))
-    end
-    rows=[p for p in a.predictions if haskey(p,:funded)]
+    checkpoint!(a,st)
+    B.write_counts(joinpath(dir,"sizes.csv"),a.sizes)
+    write_holdings(dir,a,opening,run)
     stats=Dict{String,Any}("processed"=>c.processed,"enqueued"=>c.enqueued,"peak"=>c.max_queue,
         "decisions"=>length(tape),"updates"=>length(credits),"actions"=>c.actions,
-        "attempts"=>length(rows),"sources"=>c.self_orders,"followers"=>c.propagated,
+        "attempts"=>sum(values(a.sizes)),"sources"=>c.self_orders,"followers"=>c.propagated,
         "inputs_sha256"=>B.check_inputs(dir,a.sources,result["current_time"]),
-        "proposals_sha256"=>B.digest(take!(a.all)),"history_sha256"=>B.digest(take!(history)),
-        "proposal_prefix_sha256"=>B.digest(take!(a.prefix)),"events_prefix_sha256"=>B.digest(take!(prefix)),
-        "peak_pending"=>a.peak,"full_checks"=>a.checks,"wide_states"=>a.wide,
-        "scratch_growths"=>a.growth,"scratch_capacity"=>a.scratch,
-        "scratch_bytes"=>Base.summarysize(st.book.ledger.scratch),
-        "reserve_conversions"=>posted_bids+removed_bids,"cash_credits"=>passive_asks,"credit_conversions"=>0,
-        "fill_conversions"=>length(credits),"opportunities"=>count(p->p.opportunity,rows),
-        "early"=>count(p->p.early,rows))
-    for skip in (true,false)
-        use=skip ? filter(p->!p.early,rows) : rows
-        stats[skip ? "shortcut" : "ordinary_search"]=Dict(
-            "scans"=>count(p->p.scan,use),"keys"=>sum(p->p.keys,use),
-            "lots"=>sum(p->p.visited,use),"conversions"=>sum(p->p.levels,use)+count(d->isfinite(d.price),tape))
-    end
+        "proposals_sha256"=>B.digest(take!(a.proposals)),
+        "peak_pending"=>a.peak,"full_checks"=>a.checks,"owner_checks"=>a.comparisons)
     X.save_toml(joinpath(dir,"activity.toml"),stats)
 end

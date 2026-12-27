@@ -1,18 +1,18 @@
 # Exchange funding and settlement
 
-The live exchange checks every NetTrader submission. Other trader types
-remain unrestricted. See the [direct example](../examples/direct_settlement.jl).
-The network builder still supplies a single budget per group. Opening bids
-and asks add initial reserved cash and shares to each distinct account.
-This temporary convention preserves free resources through 1.4b-II.
-It does not establish feasibility against an individual endowment.
+Each NetTrader starts with its full configured cash and shares. The exchange
+reserves opening commitments from that owner's free balances and checks every
+submission. Other trader types remain unrestricted. See the
+[direct example](../examples/direct_settlement.jl) and the
+[generated opening policy](../README.md#generated-network-openings).
 
-### Current checks
+## Current checks
 
 Use Julia 1.12.4, the committed manifest and fresh directories outside
 the checkout. Run one process at a time. For a desktop run monitor memory
 pressure, swap and RSS. Stop D or FIFO above 1.5 GiB or 90 s and the other
 jobs above 2.5 GiB or 300 s. Run D's short pilot before the standard cases.
+These limits require external monitoring.
 
 ```sh
 set -eu
@@ -21,41 +21,76 @@ work=$(mktemp -d)
 julia --startup-file=no --project=. examples/direct_settlement.jl
 julia --startup-file=no --project=. benchmark/settlement_study.jl D "$work/pilot" pilot
 for case in D FIFO Z F; do
-  julia --startup-file=no --project=. benchmark/settlement_study.jl "$case" "$work/$case"
+  julia --startup-file=no --project=. --heap-size-hint=420M benchmark/settlement_study.jl "$case" "$work/$case"
 done
+cmp "$work/D/sources.csv" "$work/FIFO/sources.csv"
+cmp "$work/D/sources.csv" "$work/Z/sources.csv"
 for case in D Z; do
-  julia --startup-file=no --project=. benchmark/settlement_replay.jl "$case" "$work/replay-$case"
+  julia --startup-file=no --project=. --heap-size-hint=420M benchmark/settlement_replay.jl "$case" "$work/replay-$case"
 done
-julia --startup-file=no --project=. benchmark/settlement_replay.jl D "$work/profile" profile
+julia --startup-file=no --project=. --heap-size-hint=420M benchmark/settlement_replay.jl D "$work/profile" profile
 julia --startup-file=no --project=. benchmark/settlement_micro.jl "$work/ops"
 ```
 
-D and FIFO use the same ordered scale-free graph and differ in tie policy.
-Z resolves the isolated events case with an explicit zero tick. F checks
-unrestricted classification. The builder writes the effective configuration
-and input checksums. The study compares ordinary, capture-only and observed
-runs, including remaining work and generator continuations. It uses the
-earlier benchmark modules for shared readers, input prediction and hashes.
-The size oracle independently walks ordered lots using exact rationals.
-D prices are integer cents and Z uses the stored binary values.
-For the shared pool, total assets include amounts in transit. Each decision
-starts after the previous passive updates. The audit reconstructs commitments
-from the opening and events, checks wealth at every activation and periodically
-scans all resting orders. An order's submitted quantity includes its fills.
-A suppressed attempt has no submission row. Depth and funding constraints can
-overlap. The compact trace focuses on the first changes found on the pinned
-1.4b-I inputs, or an opening example in Z.
+### Workloads and reconciliation
 
-For the matched replay, both arms rebuild their opening and run through
-the same final decisions. One sizes the original requests from scratch.
+D and FIFO use the same ordered scale-free graph and differ only in tie
+policy. Z uses Ae's empty graph with an explicit zero tick. All three have
+1,000 default NetTraders and a 72,000-unit horizon (4,000 for the pilot).
+F checks unrestricted classification without a financial ledger. All use
+seed 17, events on and snapshots off. Keep the resolved configuration,
+ordered network file where applicable, scheduler and stream metadata.
+
+The study compares ordinary, capture-only and fully observed trajectories,
+including remaining work. It checks generator continuations between the two
+passes that capture streams. Common readers, proposal reconstruction and
+hashing functions still come from earlier benchmark modules. The study
+checks distinct budgets and bound accounts. Its independent network
+[audit](settlement_checks.jl) uses exact rational values from integer cents
+on D and FIFO or stored binary values on Z.
+
+- `settlement.csv` checks all owners at opening, every 2,000 decisions and
+  at termination. At each checkpoint the audit scans the live orders,
+  verifies reservations and checks cash and shares against the original
+  **individual endowment times population**. Between checkpoints it checks
+  all touched owners after each activation, including pending receipts
+  before their priority-zero replies. `activity.toml` gives counts and peaks.
+- `holders.csv` records each owner's opening and terminal free, reserved
+  and pending holdings and the trade flows from execution rows. Cash equals
+  the initial endowment minus paid plus received. Shares equal the initial
+  inventory plus bought minus sold. Sum all three components of each asset.
+- `sizes.csv` counts requests by origin, side, type, outcome and quantities.
+  Multiply by `count` when summing. The oracle checks the submitting owner's
+  free resources against ordered FIFO lots. Reconstruct the submitted size
+  from preceding linked fills plus the submission remainder. A suppressed
+  request has no submission row. Depth and funding constraints can overlap.
+  `trace.csv` samples the first request in each observed combination of
+  source or follower, side, market or limit and full, reduced or zero.
+- `sources.csv` compares source clocks and marks by trader, action and
+  occurrence. Followers, cancellation targets and tie draws can differ.
+  The observed pass collects temporary rational values and runs an explicit
+  GC every 10,000 decisions. Use ordinary runs to time simulations.
+
+For opening allocation tests see [opening.jl](../test/accounting/opening.jl).
+The `:seed` observer sees sampled ownership before allocation. For final
+assignments read the live orders by ID immediately after setup. An unfunded
+manual owner fails setup. Generated network orders may move whole to a
+different constrained trader after all affordable originals are protected.
+
+### Measuring exchange work
+
+For fixed-flow replay both arms restore the same final opening assignments
+in original order. One sizes the original requests from scratch.
 The control uses unrestricted NoiseTrader order maps, skips zero submissions
 and passes the already accepted quantities. Both consume real replies in
 order. A separate untimed validation checks events, size decisions, passive
-notifications, FIFO, ownership and the integrated account. Twelve paired
-passes exclude capture, scheduling, strategy draws, reset, checking and I/O.
-Report gross cost per original attempt, including suppressed attempts.
-Use ordinary runs to measure changes relative to the old floating-point
-implementation. Profiles and diagnostic passes have additional overhead.
+notifications, FIFO, ownership and all constrained terminal balances.
+Exclude pair 0 in both blocks. The twelve measured pairs exclude capture,
+scheduling, strategy draws, reset, checking and I/O. Report integrated minus
+control time and bytes per original attempt, including suppressed attempts.
+The time difference divided by unrestricted exchange time gives the relative
+cost of funding and settlement for that fixed flow. Comparing ordinary runs
+against pooled 1.4b-II also changes aggregate wealth and trading activity.
 
 The microbenchmark checks each operation outside the timer. Rep 0 is warm-up
 in each block. Each batch uses 64 fresh fixtures or 1,000 cycles of posting,
@@ -63,17 +98,45 @@ self-filling, settling and cancelling. The promoted case starts with a wide
 binary balance. Reachable memory roots can overlap. See the script header
 for the exact batch and validation boundaries.
 
-### Archived controls
+## Archived controls
 
-[BUDGET](BUDGET.md), [BUDGET_PROBES](BUDGET_PROBES.md) and
-[FUNDING](FUNDING.md) describe historical helper behaviour. Run those
-commands from this extraction, or the review package's equivalent base.zip.
-Their historical entry points depend on methods removed from the live path.
+Use the **recorded revision** for old network replays. The current driver's
+strict replay requires the `individual-funded-openings-v1` metadata marker.
+Using a historical configuration with `--config` starts a new experiment
+with current funding rules.
+
+To reproduce the **1.4b-II** pooled account and extra opening wealth,
+extract the following revision from a checkout containing its Git history.
+Use the same safeguards and environment as above and a fresh output root.
+
+```sh
+set -eu
+export JULIA_LOAD_PATH="@:@stdlib" JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+archive_out=$(mktemp -d)
+ref=$(mktemp -d)
+git archive d4490b80f62c4459d8a84518d78695d9c64c68d1 | tar -xf - -C "$ref"
+(
+  cd "$ref"
+  julia --startup-file=no --project=. benchmark/settlement_study.jl D "$archive_out/pilot" pilot
+  for case in D FIFO Z F; do
+    julia --startup-file=no --project=. benchmark/settlement_study.jl "$case" "$archive_out/$case"
+  done
+)
+```
+
+For **1.4b-I** and the earlier floating-point behaviour, run the archived
+[BUDGET](BUDGET.md), [BUDGET_PROBES](BUDGET_PROBES.md) and [FUNDING](FUNDING.md)
+commands from the extraction below. In particular `opening_budget.jl`
+assumes a pooled group and sampled owners without reassignment. These
+historical entry points depend on helpers removed from the live path.
 
 ```sh
 ref=$(mktemp -d)
 archive_out=$(mktemp -d)
 git archive 2b45c1a82af8e0c10bbbf82d56d2a4fb645c0b90 | tar -xf - -C "$ref"
-cd "$ref"
-julia --startup-file=no --project=. benchmark/budget_study.jl D random "$archive_out/D"
+(
+  cd "$ref"
+  julia --startup-file=no --project=. benchmark/budget_study.jl D random "$archive_out/pilot" pilot
+  julia --startup-file=no --project=. benchmark/opening_budget.jl "$archive_out/pilot/network_D.csv" "$archive_out/opening"
+)
 ```
