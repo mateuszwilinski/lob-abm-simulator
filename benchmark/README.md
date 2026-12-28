@@ -4,6 +4,8 @@ For initialization without trading, see the [opening liquidity study](opening_st
 It compares natural owners and a fixed, feasible opening across six budget regimes.
 The [funding dynamics pilot](funding_dynamics/README.md) follows NetTrader requests
 through admission, settlement and forwarding, including a supplementary five-share arm.
+The [paired funding study](paired_funding/README.md) applies those checks to
+100 fresh seeds on graph D, with matched opening volumes and seed-level uncertainty.
 
 See [exchange settlement](SETTLEMENT.md) for per-owner accounting checks,
 fixed-flow replay, operation benchmarks and [historical funding
