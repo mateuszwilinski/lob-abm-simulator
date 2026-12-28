@@ -15,6 +15,7 @@ p=benchmark/funding_dynamics
 out=$(mktemp -d)
 python3 -B benchmark/opening_study/run.py "$out" design
 python3 -B "$p/test_runner.py"
+python3 -B "$p/test_compare.py"
 python3 -B "$p/runner.py" "$out"
 python3 -B "$p/audit.py" "$out" --write
 python3 -B "$p/compare.py" "$out" --write

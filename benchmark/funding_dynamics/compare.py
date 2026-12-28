@@ -158,6 +158,13 @@ def record(tape, j):
     return Decision._make(PACK.unpack_from(tape, (j-1)*PACK.size))
 
 
+def balance_differs(a, b):
+    """Compare the same trader at the same time. Unavailable balances use -1."""
+    return (a.time == b.time and a.owner == b.owner
+            and min(a.cash, a.shares, b.cash, b.shares) >= 0
+            and (a.cash != b.cash or a.shares != b.shares))
+
+
 def inspect(key, orders, left, right):
     contrast, seed, volume, regime = key[:4]
     check(not len(left) % PACK.size and not len(right) % PACK.size, "partial decision", key)
@@ -167,7 +174,7 @@ def inspect(key, orders, left, right):
     hit, balance, windows = (), (), []
     for j in range(1, min(len(left), len(right))//PACK.size + 1):
         a, b = record(left, j), record(right, j)
-        if not balance and a[:2] == b[:2] and a[8:10] != b[8:10]:
+        if not balance and balance_differs(a, b):
             balance = (j, a.time, a.owner)
         moved = prefix and prefix.credit(a)
         if moved or a[:6] != b[:6] or a[10:25] != b[10:25]:
@@ -263,8 +270,9 @@ def verify(root):
               "decision count", k)
         if i:
             a, b = w["left", i], w["right", i]
-            check(a[:2] == b[:2] == (int(r["balance_time"]), int(r["balance_owner"])) and
-                  a[8:10] != b[8:10], "balance contrast", k)
+            check(balance_differs(a, b) and
+                  (a.time, a.owner) == (int(r["balance_time"]), int(r["balance_owner"])),
+                  "balance contrast", k)
         if not j:
             check(r["cause"] in ("equal", "reused") and
                   not any(r[f] for f in ("time","fields","passive_id","passive_cents","left_owner","right_owner")),
