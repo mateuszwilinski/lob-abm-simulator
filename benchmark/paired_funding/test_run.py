@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import design
 import run
+import verify
 
 
 class DesignTests(unittest.TestCase):
@@ -32,6 +33,57 @@ class DesignTests(unittest.TestCase):
             (root/"design/network_D.csv").write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError,"Unexpected D input"):
                 run.context(root)
+
+
+class OrdinaryEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        seed = design.SEEDS[0]
+        uid = f"{seed}-100-unrestricted-common"
+        self.start = dict(seed=seed, volume=100, regime="unrestricted", method="common",
+                          reused="0", run_id=uid, identity="a"*64)
+        # Unrestricted runs have an accounts_hash column with an empty value.
+        state = dict(clock=72000, last_id=12, highest_id=11, live=1, book_hash="b"*64,
+                     owners_hash="c"*64, accounts_hash="", queued=3000, pending_followers=0,
+                     processed=10, queue_hash="d"*64, events=8, mid_hash="e"*64,
+                     event_hash="f"*64, tie_hash="1"*64)
+        self.audit = dict(run_id=uid, **state, model_hash="2"*64)
+        self.comparison = dict(identity=self.start["identity"], **state, mid_csv="3"*64,
+                               event_csv="4"*64, mid_bytes=100, event_bytes=200)
+        self.ordinary = dict(path="runs/"+uid, **self.comparison, model_hash=self.audit["model_hash"])
+
+    def check_compact(self, record):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run, "controls", return_value={}):
+            root = Path(tmp)
+            verify.write(root/"ordinary.csv", [record])
+            verify.write(root/"runs.csv", [self.audit])
+            verify.check_validation(root, [self.start])
+
+    def test_complete_ordinary_schema(self):
+        self.check_compact(self.ordinary)
+        for field in self.audit.keys() - {"run_id"}:
+            with self.subTest(changed=field), self.assertRaisesRegex(ValueError, "Validation mismatch"):
+                self.check_compact(dict(self.ordinary, **{field:"0"*64}))
+        for field in self.ordinary:
+            with self.subTest(missing=field), self.assertRaisesRegex(ValueError, "ordinary.csv schema"):
+                self.check_compact({k:v for k,v in self.ordinary.items() if k != field})
+        with self.assertRaisesRegex(ValueError, "ordinary.csv schema"):
+            self.check_compact(dict(self.ordinary, extra="unexpected"))
+
+    def test_missing_audit_field(self):
+        del self.audit["book_hash"]
+        with self.assertRaisesRegex(ValueError, "Validation mismatch"):
+            self.check_compact(self.ordinary)
+
+    def test_comparison_schema(self):
+        rows = [dict(field=k, ordinary=v, audit=v) for k,v in self.comparison.items()]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            verify.write(root/"comparison.csv", rows)
+            self.assertEqual(run.match_csv(root), {k:str(v) for k,v in self.comparison.items()})
+            (root/"incomplete").mkdir()
+            verify.write(root/"incomplete/comparison.csv", [r for r in rows if r["field"] != "processed"])
+            with self.assertRaisesRegex(ValueError, "comparison"):
+                run.match_csv(root/"incomplete")
 
 
 class RecoveryTests(unittest.TestCase):

@@ -15,6 +15,9 @@ from design import BLOCKS, DIGEST, HERE, PILOT, SPEC
 from opening_study.run import files, require, digest
 from opening_study.audit import rows, check
 
+ORDINARY_FIELDS = run.COMPARISON_FIELDS | {"path", "model_hash"}
+AUDIT_FIELDS = run.STATE_FIELDS | {"model_hash"}
+
 ANCHORS = {
     "generous": (213716,0,44023,487937),
     "intermediate": (92037,3224,43014,210162),
@@ -80,7 +83,7 @@ def validation(root, manifest, dest):
         if kind=="pair":
             data = run.match_csv(root/path,pin)
             m, = rows(root/path/"metrics.csv")
-            require(all(data[k]==v for k,v in m.items() if k in data),"Ordinary/audit disagreement")
+            require(all(data[k]==m.get(k) for k in run.STATE_FIELDS),"Ordinary/audit disagreement")
             records.append(dict(path=path,**data,model_hash=m["model_hash"]))
     write(dest/"ordinary.csv",records)
 
@@ -89,6 +92,8 @@ def check_validation(compact, manifest):
     expected = {**run.plan(manifest), **run.controls(manifest)}
     expected = [k for k,v in expected.items() if v[2]=="pair"]
     records = list(rows(compact/"ordinary.csv"))
+    fields = records[0].keys() if records else set()
+    require(fields == ORDINARY_FIELDS, f"ordinary.csv schema mismatch {sorted(fields ^ ORDINARY_FIELDS)}")
     require([r["path"] for r in records]==expected,"Ordinary coverage")
     lookup = {run.names(r):r for r in manifest}
     paths = {r["run_id"]:r for r in rows(compact/"runs.csv")}
@@ -97,7 +102,7 @@ def check_validation(compact, manifest):
         start = lookup[r["path"].split("/")[1]]
         uid = start["run_id"]
         require(r["identity"]==start["identity"] and
-                all(paths[uid][k]==r[k] for k in r.keys() & paths[uid].keys()),"Validation mismatch")
+                all(paths[uid].get(k)==r[k] for k in AUDIT_FIELDS),"Validation mismatch")
         pair = tuple(r[k] for k in ("mid_bytes","event_bytes","mid_csv","event_csv"))
         require(pair==outputs.setdefault(uid,pair) and all(int(x)>0 for x in pair[:2]) and
                 all(len(h)==64 for h in pair[2:]), "Validation exports")

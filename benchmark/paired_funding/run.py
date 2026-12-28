@@ -16,6 +16,11 @@ from opening_study.run import (ROOT, VERSION, digest, files, guard, read, requir
 from funding_dynamics.runner import publish
 from funding_dynamics.audit import joined, key, keyed, opening
 
+# state_hashes and export_hashes are emitted by both Julia paths.
+STATE_FIELDS = frozenset(("clock last_id highest_id live book_hash owners_hash accounts_hash queued "
+                          "pending_followers processed queue_hash events mid_hash event_hash tie_hash").split())
+COMPARISON_FIELDS = STATE_FIELDS | {"identity", "mid_csv", "event_csv", "mid_bytes", "event_bytes"}
+
 
 def source():
     # Match the IIa input identity including the Julia and TOML content pin.
@@ -85,11 +90,9 @@ def read_manifest(root, blocks, ctx):
 
 
 def match_csv(folder, expected=None):
-    rows = list(opening.rows(folder/"comparison.csv"))
-    require(rows and all(r["ordinary"] == r["audit"] for r in rows), "Different paths")
-    data = {r["field"]:r["audit"] for r in rows}
-    require(len(data)==len(rows) and {"event_csv","mid_csv","tie_hash","event_hash","queue_hash",
-            "mid_hash","accounts_hash","book_hash","owners_hash"} <= data.keys(), "Incomplete comparison")
+    rows = keyed(opening.rows(folder/"comparison.csv"), lambda r:r["field"], COMPARISON_FIELDS, "comparison")
+    require(all(r["ordinary"] == r["audit"] for r in rows.values()), "Different paths")
+    data = {k:r["audit"] for k,r in rows.items()}
     if expected:
         require(expected==data["identity"], "Different input")
     return data
@@ -105,7 +108,7 @@ def result(folder,task):
         opening.check(metrics, run_id=name, clock=72000)
         if kind != "audit":
             data = match_csv(folder,pin if kind=="pair" else None)
-            require(all(data[k]==v for k,v in metrics.items() if k in data), "Comparison mismatch")
+            require(all(data[k]==metrics.get(k) for k in STATE_FIELDS), "Comparison mismatch")
     return files(folder)
 
 
