@@ -41,6 +41,7 @@ def source_digest():
 
 
 def files(folder):
+    require(folder.is_dir() and not folder.is_symlink(), f"Invalid output directory {folder}")
     result = {}
     for p in sorted(folder.rglob("*")):
         require(not p.is_symlink(), f"Unexpected link {p}")
@@ -54,14 +55,36 @@ def key(mode, seeds):
     return mode if not seeds else f"{mode}/{seeds[0]:04}-{seeds[-1]:04}"
 
 
-def checked(root, mode, source, design):
-    """Match every published batch to its receipt, in seed order."""
-    seen, names = [], set()
+def save_receipt(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def publish(receipt, data, location, dest):
+    """Keep the verified receipt intact until both publication steps succeed."""
+    if location != dest:
+        dest.parent.mkdir(exist_ok=True)
+        location.rename(dest)
+    save_receipt(receipt, dict(data, status="complete"))
+
+
+def validate_design(design):
+    require(design.get("network_D.csv") == GRAPH and {"template.toml", "study.toml"} <= design.keys(),
+            "Invalid D inputs")
+
+
+def checked(root, mode, source, design, *, resume=False):
+    """Validate the entire prefix before finishing any interrupted publication."""
+    seen, names, staged, pending = [], set(), set(), []
+    folder = root / mode
+    require(not folder.is_symlink(), f"Unexpected link {folder}")
     for path in sorted((root / "jobs").glob(mode + "-*.json")):
         r = json.loads(path.read_text())
-        if r["status"] != "complete":
+        if r["status"] not in ("complete", "verified"):
             continue
         seeds = r["seeds"]
+        require(bool(seeds) == (mode != "design"), f"Invalid seeds at {path.name}")
         name = key(mode, seeds)
         require(r["output"] == name and name not in names and r["mode"] == mode,
                 f"Duplicate or incorrect output at {path.name}")
@@ -69,24 +92,34 @@ def checked(root, mode, source, design):
                 f"Source, Julia or input mismatch at {name}")
         require(r["exit_code"] == 0 and 0 < r["peak_rss_bytes"] <= LIMIT and
                 0 < r["wall_s"] <= TIMEOUT and r["max_pressure"] < 4, f"Guard failed at {name}")
-        require(files(root / name) == r["files"], f"Changed files at {name}")
+        dest = location = root / name
+        if r["status"] == "verified":
+            require(resume, f"Interrupted publication at {name}. Run {mode} --resume")
+            part = path.with_suffix(".partial")
+            require(not part.is_symlink() and not dest.is_symlink() and part.exists() != dest.exists(),
+                    f"Expected exactly one staged or published directory for {name}")
+            if part.exists():
+                location = part
+                staged.add(name)
+            pending.append((path, r, location, dest))
+        require(files(location) == r["files"], f"Changed files at {name}")
+        if mode == "design":
+            validate_design(r["files"])
         names.add(name)
         seen.extend(seeds)
-    folder = root / mode
     actual = set()
     if folder.exists():
         actual = {mode} if mode == "design" else {str(p.relative_to(root)) for p in folder.iterdir()}
-    require(names == actual, f"Missing or unregistered {mode} output")
+    require(names - staged == actual, f"Missing or unregistered {mode} output")
     require(seen == SEEDS[mode][:len(seen)], f"Duplicate or missing seeds in {mode}")
+    for publication in pending:
+        publish(*publication)
     return seen
 
 
 def check_design(root, source):
     checked(root, "design", source, {})
-    design = files(root / "design")
-    require(design.get("network_D.csv") == GRAPH and {"template.toml", "study.toml"} <= design.keys(),
-            "Invalid D inputs")
-    return design
+    return files(root / "design")
 
 
 def verify(root, mode):
@@ -212,32 +245,28 @@ def job(root, mode, seeds, source, design):
     data = dict(mode=mode, seeds=seeds, output=name, command=list(map(portable, cmd)),
                 julia=VERSION, source_sha256=source, design=design, status="started")
 
-    def save():
-        tmp = receipt.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
-        tmp.replace(receipt)
-
-    save()
+    save_receipt(receipt, data)
     print(name, "starting", flush=True)
     try:
         status = guard(cmd, log, data)
         if status == "complete":
             data["files"] = files(part)
             if mode == "design":
-                require(data["files"].get("network_D.csv") == GRAPH, "Wrong D graph")
+                validate_design(data["files"])
             require(source_digest() == source, "Source changed while running")
             if design:
                 require(files(root / "design") == design, "Design changed while running")
-            dest.parent.mkdir(exist_ok=True)
-            part.rename(dest)
-        data["status"] = status
+        data["status"] = "verified" if status == "complete" else status
     except BaseException as exc:
         data["status"] = type(exc).__name__
         raise
     finally:
-        save()
+        save_receipt(receipt, data)
         if log.exists():
             log.write_text(portable(log.read_text(errors="replace")))
+    # A handled signal here must not overwrite the recovery receipt.
+    if status == "complete":
+        publish(receipt, data, part, dest)
     print(name, status, round(data.get("wall_s", 0), 2), "s",
           round(data.get("peak_rss_bytes", 0) / 2**20, 1), "MiB", flush=True)
     require(status == "complete", f"Inspect jobs/{tag}.json and the associated log")
@@ -273,11 +302,12 @@ def main():
         previous = list(logs.glob(mode + "-*.json"))
         require(args.resume or not previous, "Existing jobs in this mode. Resume or choose a fresh root.")
         if mode == "design":
+            checked(root, mode, source, {}, resume=args.resume)
             if not (root / "design").exists():
                 job(root, mode, [], source, {})
         else:
             design = check_design(root, source)
-            done = checked(root, mode, source, design)
+            done = checked(root, mode, source, design, resume=args.resume)
             todo = SEEDS[mode][len(done):]
             batch = args.batch_size if mode == "full" else len(SEEDS[mode])
             for i in range(0, len(todo), batch):

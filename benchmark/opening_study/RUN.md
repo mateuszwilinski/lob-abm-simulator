@@ -17,7 +17,11 @@ The design job builds the ordered graph once. To use an already frozen graph, pl
 
 ## Restart and verify
 
-A nonzero exit stops the sequence. Inspect `jobs/` before retrying. Each attempt has a JSON receipt and a log when launched. The receipt contains the exact Julia arguments with `$OUT` denoting the output directory. Failed batches stay under `jobs/` with the suffix `.partial` if they produced files. Only a completed batch moves to its final directory. Names give the first and last seed with zero padding. The receipt holds the exact list.
+A nonzero exit stops the sequence. Inspect `jobs/` before retrying. Each attempt has a JSON receipt and a log when launched. The receipt contains the exact Julia arguments with `$OUT` denoting the output directory. Directory names give the first and last seed with zero padding. The receipt holds the exact list.
+
+After the guard and input checks pass, the runner saves a `verified` receipt with the output hashes, renames the `.partial` directory to its final location, then marks the receipt `complete`. If interrupted during publication, rerun the same mode with `--resume`, including for `design`. The runner checks the hashes at whichever location exists and finishes publication without rerunning Julia for that batch. It stops if both locations exist, neither exists, or the files differ. `--check` reports unfinished publication without changing anything.
+
+Earlier failures can leave a `.partial` directory without a verified receipt. Resume retains those files and retries the work. It refuses to adopt unregistered final directories, including those left by older launchers without a verified or complete receipt.
 
 ```sh
 # For example after a timeout, retry from the first uncompleted seed using smaller batches
@@ -25,6 +29,9 @@ python3 -B "$runner" "$out" full --resume --batch-size 25
 
 # Check existing records offline, without starting Julia
 python3 -B "$runner" "$out" full --check
+
+# Test interruption and recovery with a small stand-in for the Julia job
+python3 -B benchmark/opening_study/test_run.py
 ```
 
 Use the same mode with `--resume` after an interrupted job. Before continuing, the runner verifies that successful receipts match all published batches of that mode in seed order. It checks every output hash, the design files, the pinned graph digest and the source digest. The source digest covers relative paths and SHA-256 values of Project.toml, Manifest.toml and the Julia and TOML files in src, experiments and benchmark. Changes require a new output directory. Check each mode separately. This check covers the jobs and their files. The scientific audit separately checks the actual study keys, outcomes and accounting.
