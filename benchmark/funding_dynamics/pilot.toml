@@ -1,0 +1,46 @@
+version = 1
+workload = "D"
+donor = "extreme"
+methods = ["common", "natural"]
+blocks = [{ seed=17, volume=100 }, { seed=24, volume=100 }, { seed=17, volume=0 }, { seed=17, volume=1000 }]
+
+[inputs]
+"network_D.csv" = "d9d0f4de5862c2f55d88c4a7fb2ec397ebe944184cf9cbe35580ce027f3c2c41"
+"template.toml" = "fc309bea468e914070b69896ad7c3a5c25b19071159fedbb43f9fb62f51c711c"
+"study.toml" = "e9295c016539a938f9683847bf862e7de4c5594046947d51cd29c38fc8fe3cb2"
+
+[[regimes]]
+name = "unrestricted"
+
+[[regimes]]
+name = "generous"
+B = 5000
+
+[[regimes]]
+name = "mild"
+B = 500
+
+[[regimes]]
+name = "intermediate"
+B = 100
+
+[[regimes]]
+name = "strong"
+B = 25
+
+[[regimes]]
+name = "five"
+B = 5
+
+[[regimes]]
+name = "extreme"
+B = 2
+
+[common_sha256]
+"17-0" = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+"17-100" = "dd6bba6cf812385f89bb25a9ea3344ae0b5880f6f21e9dc3a05e478c3b4cc32d"
+"24-100" = "f7c2f3eb95afe0910a492f6d4df1c164e933951cc1ee1cc897cf9b2f26dcf964"
+"17-1000" = "0ec296c5217165268e2157480ab551e7cbd455da23c3578f1f7e54ddc0ecaba4"
+
+[natural_sha256]
+"17-1000-five" = "4c18d7b1af5b05308aeb8679d1abde0cf1f7aae0264462820ed44417597f3562"
