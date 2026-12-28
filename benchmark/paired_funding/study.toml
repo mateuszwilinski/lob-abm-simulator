@@ -41,4 +41,3 @@ bootstrap = "pointwise percentile 95% for primary means, Python random.Random(se
 resamples = 10000
 seed = 140502
 quantile = "linear interpolation at (n-1)*p (zero-based)"
-

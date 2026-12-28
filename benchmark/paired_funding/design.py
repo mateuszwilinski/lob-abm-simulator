@@ -46,4 +46,3 @@ def validation(seed, v):
     check = SPEC["validation"]
     rank = SEEDS.index(seed) + 1
     return rank in check["ordinary_all_volumes"] or (v == 100 and rank in check["ordinary_primary_only"])
-
