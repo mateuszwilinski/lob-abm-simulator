@@ -1,0 +1,44 @@
+version = "LOBABM-1.4e-IIb-v1"
+seeds_sha256 = "942bf5d79a495753c9bd2667253ca5c4a3fbb7656ffdfc6f8b5f781fb75b7423"
+seed_min = 1001
+seed_max = 100000
+workload = "D"
+graph_seed = 1
+# Require all three IIa input digests. The template fixes every non-treatment parameter.
+agents = 1000
+horizon = 72000
+windows = [18000, 36000, 54000, 72000]
+volumes = [100, 0, 1000]
+seed_counts = [100, 25, 25]
+methods = ["common", "natural"]
+donor = "extreme"
+regimes = ["generous", "mild", "intermediate", "strong", "five", "extreme", "unrestricted"]
+reference = "generous"
+# Absent funding fields for unrestricted, cash per funded owner = 100.0 * B.
+[shares]
+generous = 5000
+mild = 500
+intermediate = 100
+strong = 25
+five = 5
+extreme = 2
+
+[validation]
+ordinary_all_volumes = [1, 25]
+ordinary_primary_only = [100]
+repeat_reverse_common_primary = 1
+independent_natural_donor_primary = 1
+pilot = ["17-100-generous-common", "17-100-intermediate-common", "17-100-five-common", "17-100-unrestricted-common", "17-0-extreme-common", "24-100-generous-natural", "17-1000-five-natural"]
+
+[analysis]
+primary = "V=100, common, all 100 seeds. Each other regime minus generous, unrestricted separately. Retain all seeds even if generous binds."
+outcomes = ["F/S", "sum(X)/S", "sum(U-A)/sum(Q)"]
+units = "per source attempt, per source attempt, fraction. Ratios within seed, equal seed weights. Missing for zero denominator."
+comparisons = ["common and natural differences vs generous", "natural minus common including unchanged assignments", "difference of differences", "matched ranks 1-25: V=0 and V=1000 minus V=100 levels and common contrasts"]
+support = ["source and follower components", "intermediate lower volume and fewer followers, separately and jointly", "degree bands 4-5,6-9,10-19,20+", "binding at intermediate and mild", "all four windows without trimming"]
+statistics = ["mean", "sample sd/sqrt(n)", "median", "quartiles", "sign counts", "valid pairs"]
+bootstrap = "pointwise percentile 95% for primary means, Python random.Random(seed).randrange(100), whole blocks in rank order, shared indices across contrasts"
+resamples = 10000
+seed = 140502
+quantile = "linear interpolation at (n-1)*p (zero-based)"
+
