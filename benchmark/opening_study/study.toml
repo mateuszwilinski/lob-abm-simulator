@@ -1,0 +1,33 @@
+version = 1
+workload = "D"
+graph_seed = 1
+graph_sha256 = "d9d0f4de5862c2f55d88c4a7fb2ec397ebe944184cf9cbe35580ce027f3c2c41"
+first_seed = 1
+last_seed = 1000
+volumes = [0, 100, 1000]
+donor = "extreme"
+cash_per_share = 100.0
+capacity_benchmark = 5
+
+[[regimes]]
+name = "unrestricted"
+
+[[regimes]]
+name = "generous"
+B = 5000
+
+[[regimes]]
+name = "mild"
+B = 500
+
+[[regimes]]
+name = "intermediate"
+B = 100
+
+[[regimes]]
+name = "strong"
+B = 25
+
+[[regimes]]
+name = "extreme"
+B = 2
