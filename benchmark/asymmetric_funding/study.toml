@@ -1,0 +1,42 @@
+version = "LOBABM-1.4e-IIc-v1"
+seeds_sha256 = "942bf5d79a495753c9bd2667253ca5c4a3fbb7656ffdfc6f8b5f781fb75b7423"
+workload = "D"
+graph_seed = 1
+donor = [2,2]
+initial_volume = 100
+population = 1000
+P0 = 100
+period = 18000
+horizons = [72000,144000,216000,288000]
+arms = [[5000,5000],[100,5000],[5000,100],[100,100],[5,5],[5,5000],[5000,5],[5,100],[100,5],[50,150],[150,50]]
+long_arms = 5
+short_ranks = 100
+long_ranks = 25
+# All trajectories are fresh. The continuous run supplies all its windows,
+# including its first endpoint. The standalone short copy only verifies it.
+failure = "Only identical finite price domain rejections on fresh audited and ordinary paths. Retain boundaries strictly before the first rejection, with explicit missing keys thereafter. Never replace or truncate a seed. Infrastructure stops are separate."
+[validation]
+ordinary_short = [1,25,100]
+ordinary_long = [1]
+repeat_reverse = [1]
+exports_short = [1]
+intermediate_rank = 1
+intermediate_arms = [[100,100],[100,5000]]
+anchors = [17,20813]
+exceptions = [5946,71667]
+[analysis]
+outcomes = ["F/S","X/S","100*(U-A)/Q"]
+units = "One equal weight per defined seed contrast. Positive means larger on the left. Financial differences are percentage points."
+reference = [5000,5000]
+factorial = [100,5]
+contrasts = ["b,G - G,G", "G,b - G,G", "b,G - G,b", "b,b - G,G", "b,b - b,G - G,b + G,G"]
+composition = ["5,100 - 100,5","50,150 - 100,100","150,50 - 100,100","50,150 - 150,50"]
+supporting = "Levels and arm minus generous. Disaggregate incoming decisions by origin, side and kind. Include all owners. Four degree bands 4-5,6-9,10-19,20+. Track one and five unit exposure in owner-slots."
+longitudinal = "First 25 ranks, b=100 contrasts and (5,5) minus generous, sixteen windows and four cumulative horizons. Change from 72000 on matched support plus all-horizon survivor sensitivity."
+concentration = "Sum of squared owner fractions of closing total cash, shares and wealth at P0 including reservations once. Population standard deviations in cents or shares. First binding among constrained owners."
+market = "End of each slot. Missing quotes remain missing. Spread conditional on both quotes, depth averaged over all slots, longest consecutive missing midpoint across window joins."
+summary = "Within-seed differences first, pairwise complete levels, signed mean, sample SD/sqrt(n), quartiles and signs. Empty denominators undefined. Sparse if fewer than ten valid or ten nonzero. No path replacement."
+bootstrap = "Independent Python random.Random seeds, shared 10000 rows of n randrange(n) indices within each cohort. Filter missing values inside resamples. Pointwise percentile 95% limits via linear (n-1)p interpolation. Short primary and long cumulative contrasts."
+short_seed = 140502
+long_seed = 140503
+resamples = 10000
