@@ -1,0 +1,31 @@
+version = "1.4e-III-v1"
+small_template = "examples/scheduled_funding.toml"
+small_sha256 = "4e73eb9fee83561babb014b37f09f9ed47d854d161a2a70349c9685882a1aadf"
+large_template = "experiments/configs/classification_2026.toml"
+large_sha256 = "cfdcdd64c2a69765dfba492f7f828319f0af92b36a8b51af460fd586bf69f04c"
+chartist_sha256 = "7dacfef1359716911e9c3cff88cbaedccfcbf4b05d5597dfc4626e4b8e1b58a5"
+rules = ["existing", "experimental"]
+planned = 56
+pairing = "Compare experimental minus existing within policy and individual minus unrestricted within rule. Keep simulated histories separate. Equal seed weight on available pairs."
+failure = "Confirm first invalid price on fresh ordinary path. Only intervals ending strictly before the failing slot qualify. Never redraw or replace."
+verification = "Ordinary, capture-only and audited checks for every seed 17 case. Repeat timings separately. Compare the pristine F 17 unrestricted control."
+[small]
+seeds = [17]
+policies = ["mixed", "individual", "unrestricted"]
+money = 500.0
+shares = 5
+slots = 400
+designs = [
+ {id="s1", tick=0.0, tie="fifo", volume=10},
+ {id="s2", tick=0.0, tie="random", volume=0},
+ {id="s3", tick=0.01, tie="fifo", volume=0},
+ {id="s4", tick=0.01, tie="random", volume=10}
+]
+[large]
+seeds = [17,1,2,47,83,901,20813,7557]
+policies = ["unrestricted","individual"]
+money = 10000.0
+shares = 100
+slots = 720000
+prefix = 72000
+steps = [180000,360000,540000]
