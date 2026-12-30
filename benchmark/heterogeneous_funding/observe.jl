@@ -111,7 +111,7 @@ function advance!(a,t)
     end
 end
 
-function admission!(a,g,buy,q,raw=nothing)
+function admission!(a,g,buy,q,raw=nothing; cancel_agent=nothing)
     o=a.ledger
     price=nothing
     if raw!==nothing
@@ -120,12 +120,13 @@ function admission!(a,g,buy,q,raw=nothing)
         @assert isfinite(raw) && isfinite(price)
         if raw<=0 || price<=0
             a.bad=(;time=a.t,owner=a.who,order=o.last_id+1,action=ACTIONS[a.action],
-                   bid=a.state.book.best_bid,ask=a.state.book.best_ask,
+                   bid=first(quotes(o)),ask=last(quotes(o)),
                    fundamental=a.state.params["fundamental_dynamics"][a.t],side=buy ? "buy" : "sell",
                    raw,tick,price)
             return nothing # leave rejection to the actual handler
         end
     end
+    isnothing(cancel_agent) || inconsistent!(a,g,cancel_agent,buy,raw)
     r=propose!(o,a.t,a.who,o.last_id+1,buy,q,price)
     g[:attempts]+=1
     g[raw===nothing ? :markets : :limits]+=1
@@ -193,8 +194,7 @@ function signal!(a,g,agent,streams,F)
         g[:flips]+=flip
         a.disagreed=flip
         before=g[:cancelled]
-        inconsistent!(a,g,agent,buy,forecast)
-        r=admission!(a,g,buy,q,forecast)
+        r=admission!(a,g,buy,q,forecast;cancel_agent=agent)
         r===nothing && return
         k=(a.block,a.membership[a.who],sides,missing,buy,flip)
         x=get!(() -> zeros(Int,7),a.charts,k)
@@ -208,8 +208,7 @@ function signal!(a,g,agent,streams,F)
         ref=isnan(now) ? F : now
         signal=agent.coeff*(F-ref)+z*agent.sigma
         raw=ref+signal
-        inconsistent!(a,g,agent,signal>0,raw)
-        admission!(a,g,signal>0,q,raw)
+        admission!(a,g,signal>0,q,raw;cancel_agent=agent)
     end
 end
 

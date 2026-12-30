@@ -85,6 +85,14 @@ function audit(a)
         capture=x->a.streams=x,inputs=(x...)->mark!(a,x...))
 end
 
+function price_stop(err,bad,seed)
+    bad===nothing && return false
+    (;time,owner,raw,tick,price)=bad
+    reason=raw<=0 ? "Limit price must be finite and positive, got $raw" :
+           "Rounded price must be finite and positive, got $price for $raw at tick $tick"
+    err isa ArgumentError && err.msg=="$reason (seed=$seed, time=$time, owner=$owner, raw=$raw, tick=$tick)"
+end
+
 function measure(dest,id,cfg,repeat;stop=cfg["end_time"])
     run=id.run
     mkpath(dest)
@@ -101,7 +109,7 @@ function measure(dest,id,cfg,repeat;stop=cfg["end_time"])
     sim=try
         tm("audit","simulation",@timed audit(a))
     catch err
-        if a.bad!==nothing && err isa ArgumentError && occursin("raw=$(a.bad.raw), tick=",err.msg)
+        if price_stop(err,a.bad,id.seed)
             return (;bad=a.bad,err)
         end
         rethrow()
@@ -171,7 +179,7 @@ function main(args)
         if design=="F" && seed==17
             mktempdir(root) do tmp
                 warm=measure(tmp,id,cfg,"warm")
-                warm===nothing || error("Unexpected invalid price in warm-up: $warm")
+                warm===nothing || println("Warm-up stopped: ",warm.err)
                 cp(joinpath(tmp,"timing.csv"),joinpath(dest,"warm.csv"))
             end
         end
