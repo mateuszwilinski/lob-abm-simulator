@@ -121,6 +121,15 @@ strictly before its failure contribute data.
   checksums its contents and links to the previous receipt. Pinning covers
   the Python version, Julia version, committed project and manifest, study,
   tests and supporting source. Resume with identical source and environment.
+* If the first receipt write stops before the atomic rename, the worker has
+  yet to start. Read-only audit rejects the leftover `NNNNNN.tmp`. An explicit
+  `--resume` under the writer lock first checks prior history and published
+  outputs. It accepts only one regular, singly linked temporary file at the
+  next sequential number, with no corresponding receipt, log or staging area,
+  no pending publication and no unexpected files. It moves the file intact
+  into a fresh `quarantine-*` directory beside `receipts/`. Its contents
+  never enter the receipt chain. The next job reuses the number and starts
+  from the verified history.
 * The worker writes only inside its own `.partial` directory. Successful
   guard and detailed checks produce a `verified` receipt before atomic
   per-task renames into `runs/`. The launcher records `complete` after the

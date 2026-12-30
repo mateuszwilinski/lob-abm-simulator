@@ -8,8 +8,10 @@ import math
 import os
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 if __package__:
@@ -318,11 +320,19 @@ def check_guard(job):
                 "Guard violation")
 
 
-def inspect(root, ctx, *, resume=False, recheck=False):
+def inspect(root, ctx, *, resume=False, recheck=False, lock=None):
     history = History()
     folder = root/"receipts"
     require(not folder.is_symlink() and not (root/"runs").is_symlink(), "Unexpected link")
     paths = sorted(folder.glob("*.json"))
+    registered = {p.stem for p in paths}
+    extra = [p for p in folder.iterdir() if p.name != ".lock" and
+             (p.suffix not in {".json", ".log", ".partial"} or p.stem not in registered)]
+    if extra:
+        require(resume and lock is not None and extra == [folder/f"{len(paths)+1:06}.tmp"],
+                "Unregistered job files")
+        require(os.path.samestat((folder/".lock").lstat(), os.fstat(lock)), "Wrong writer lock")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     pending = None
     staged = set()
     for number, path in enumerate(paths, 1):
@@ -334,7 +344,7 @@ def inspect(root, ctx, *, resume=False, recheck=False):
         status = job["status"]
         if status == "started":
             # Never promote a worker without exit or guard evidence.
-            require(resume and path == paths[-1] and job == dict(header, status="started"),
+            require(resume and not extra and path == paths[-1] and job == dict(header, status="started"),
                     "Unfinished job, use --resume")
             status = "abandoned"
             job.update(status=status, log_hash=log_hash(path), partial=leftovers(path))
@@ -350,7 +360,7 @@ def inspect(root, ctx, *, resume=False, recheck=False):
             stage = path.with_suffix(".partial")
             require(not stage.is_symlink() and set(items) == job["outputs"].keys(), "Bad outputs")
             if status == "verified":
-                require(resume and path == paths[-1], "Interrupted publication, use --resume")
+                require(resume and not extra and path == paths[-1], "Interrupted publication, use --resume")
             else:
                 n = job["recovered_after"]
                 require(n is None or 0 <= n <= len(items), "Bad publication evidence")
@@ -370,10 +380,15 @@ def inspect(root, ctx, *, resume=False, recheck=False):
     expected = history.done.keys() - staged
     require({p.name for p in (root/"runs").iterdir()} == expected,
             "Missing or unregistered output")
-    registered = {p.stem for p in paths}
-    require(all(p.name == ".lock" or (p.suffix in {".json", ".log", ".partial", ".tmp"}
-                                       and p.stem in registered) for p in folder.iterdir()),
-            "Unregistered job files")
+    if extra:
+        # A first save can stop before replace(), before any worker was launched.
+        # Preserve its bytes without parsing them or advancing the receipt chain.
+        temporary, = extra
+        info = temporary.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "Unsafe temporary receipt")
+        quarantine = Path(tempfile.mkdtemp(dir=root, prefix="quarantine-"))
+        temporary.rename(quarantine/temporary.name)
+        print("Quarantined", f"{quarantine.name}/{temporary.name}", flush=True)
     if pending:
         path, job = pending
         publish(root, path, job, recovering=True)
@@ -403,7 +418,7 @@ def submit(root, selected, batch, resume, lock):
     checked_selection(selected)
     require(batch > 0, "Invalid batch")
     ctx = context(root)
-    history = inspect(root, ctx, resume=resume)
+    history = inspect(root, ctx, resume=resume, lock=lock)
     require(resume or history.count == 0, "Existing jobs, use --resume")
     todo = [i for i in selected if i not in history.done]
     blocked = []
