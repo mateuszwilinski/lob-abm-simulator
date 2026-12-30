@@ -329,8 +329,9 @@ def inspect(root, ctx, *, resume=False, recheck=False, lock=None):
     extra = [p for p in folder.iterdir() if p.name != ".lock" and
              (p.suffix not in {".json", ".log", ".partial"} or p.stem not in registered)]
     if extra:
-        require(resume and lock is not None and extra == [folder/f"{len(paths)+1:06}.tmp"],
-                "Unregistered job files")
+        orphan = extra == [folder/f"{len(paths)+1:06}.tmp"]
+        update = bool(paths) and extra == [paths[-1].with_suffix(".tmp")]
+        require(resume and lock is not None and (orphan or update), "Unregistered job files")
         require(os.path.samestat((folder/".lock").lstat(), os.fstat(lock)), "Wrong writer lock")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     pending = None
@@ -344,11 +345,11 @@ def inspect(root, ctx, *, resume=False, recheck=False, lock=None):
         status = job["status"]
         if status == "started":
             # Never promote a worker without exit or guard evidence.
-            require(resume and not extra and path == paths[-1] and job == dict(header, status="started"),
+            require(resume and path == paths[-1] and job == dict(header, status="started"),
                     "Unfinished job, use --resume")
             status = "abandoned"
             job.update(status=status, log_hash=log_hash(path), partial=leftovers(path))
-            save(path, job)
+            pending = path, job
         require(status in RESOURCE | INTERRUPTED | {"verified", "complete"},
                 f"Unresolved worker error in {path}")
         require(log_hash(path) == job["log_hash"], f"Changed log {path}")
@@ -360,7 +361,7 @@ def inspect(root, ctx, *, resume=False, recheck=False, lock=None):
             stage = path.with_suffix(".partial")
             require(not stage.is_symlink() and set(items) == job["outputs"].keys(), "Bad outputs")
             if status == "verified":
-                require(resume and not extra and path == paths[-1], "Interrupted publication, use --resume")
+                require(resume and path == paths[-1], "Interrupted publication, use --resume")
             else:
                 n = job["recovered_after"]
                 require(n is None or 0 <= n <= len(items), "Bad publication evidence")
@@ -381,17 +382,27 @@ def inspect(root, ctx, *, resume=False, recheck=False, lock=None):
     require({p.name for p in (root/"runs").iterdir()} == expected,
             "Missing or unregistered output")
     if extra:
-        # A first save can stop before replace(), before any worker was launched.
-        # Preserve its bytes without parsing them or advancing the receipt chain.
+        # A next-number orphan is possible only before launching a new job.
+        # Same-number scratch belongs only to a final started/verified receipt.
+        # Preserve both kinds without interpreting their contents.
+        if orphan:
+            require(pending is None, "Orphan conflicts with pending job")
+            prefix = "quarantine-"
+        else:
+            require(pending is not None, "Unexpected temporary receipt update")
+            prefix = "interrupted-update-"
         temporary, = extra
         info = temporary.lstat()
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "Unsafe temporary receipt")
-        quarantine = Path(tempfile.mkdtemp(dir=root, prefix="quarantine-"))
+        quarantine = Path(tempfile.mkdtemp(dir=root, prefix=prefix))
         temporary.rename(quarantine/temporary.name)
         print("Quarantined", f"{quarantine.name}/{temporary.name}", flush=True)
     if pending:
         path, job = pending
-        publish(root, path, job, recovering=True)
+        if job["status"] == "abandoned":
+            save(path, job)
+        else:
+            publish(root, path, job, recovering=True)
         history.previous = digest(path)
     return history
 

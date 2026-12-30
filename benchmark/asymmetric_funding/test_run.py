@@ -275,6 +275,52 @@ class JobTests(unittest.TestCase):
                 self.assertEqual(first.read_bytes(), before)
                 self.assertEqual(temporary.read_bytes(), b"partial")
 
+    def interrupt_update(self, status):
+        replace = Path.replace
+
+        def stop(path, destination):
+            if destination == self.receipt and run.load(path)["status"] == status:
+                raise KeyboardInterrupt
+            return replace(path, destination)
+
+        with patch.object(Path, "replace", stop), patch.object(run, "guard", worker):
+            with self.assertRaises(KeyboardInterrupt):
+                self.execute()
+        with self.assertRaises(ValueError):
+            run.audit(self.root, SHORT)
+        return self.receipt.with_suffix(".tmp")
+
+    def test_interrupted_update_from_started(self):
+        temporary = self.interrupt_update("verified")
+        self.assertEqual(run.load(self.receipt)["status"], "started")
+        original = temporary.read_bytes()
+        # A complete-looking temporary receipt cannot establish worker success.
+        with patch.object(run, "guard", side_effect=worker) as guard:
+            self.execute(resume=True)
+            self.assertEqual(guard.call_count, 2)
+        self.assertEqual(run.load(self.receipt)["status"], "abandoned")
+        self.assertEqual([p.read_bytes() for p in self.root.glob("interrupted-update-*/*.tmp")],
+                         [original])
+        self.verify_identity(SHORT)
+
+    def test_interrupted_update_from_verified(self):
+        temporary = self.interrupt_update("complete")
+        self.assertEqual(run.load(self.receipt)["status"], "verified")
+        temporary.write_bytes(b"partial")
+        data = self.root/"runs"/SHORT[0]/"data"
+        data.write_text("changed")
+        with self.assertRaisesRegex(ValueError, "Corrupt output"):
+            self.execute(resume=True)
+        self.assertEqual(temporary.read_bytes(), b"partial")
+        data.write_text(SHORT[0])
+        with patch.object(run, "guard") as guard:
+            self.execute(resume=True)
+            guard.assert_not_called()
+        self.assertEqual(run.load(self.receipt)["recovered_after"], len(SHORT))
+        self.assertEqual([p.read_bytes() for p in self.root.glob("interrupted-update-*/*.tmp")],
+                         [b"partial"])
+        self.verify_identity(SHORT)
+
     def test_between_verified_renames(self):
         rename = Path.rename
 

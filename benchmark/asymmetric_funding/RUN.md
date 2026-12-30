@@ -130,6 +130,13 @@ strictly before its failure contribute data.
   into a fresh `quarantine-*` directory beside `receipts/`. Its contents
   never enter the receipt chain. The next job reuses the number and starts
   from the verified history.
+* An interrupted update can instead leave a temporary file with the same
+  number as the final committed `started` or `verified` receipt. After
+  validation, locked resume preserves that single regular, singly linked
+  file in a fresh `interrupted-update-*` directory. Only the committed JSON
+  determines recovery. A `started` job is abandoned and retried. A `verified`
+  job finishes publication without another worker. Any additional temporary
+  file or a same-number file for another status fails the check.
 * The worker writes only inside its own `.partial` directory. Successful
   guard and detailed checks produce a `verified` receipt before atomic
   per-task renames into `runs/`. The launcher records `complete` after the
