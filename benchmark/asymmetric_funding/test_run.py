@@ -144,6 +144,183 @@ class JobTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Changed log"):
             run.audit(self.root, SHORT)
 
+    def interrupt_first_save(self, number, items):
+        target = self.receipt.parent/f"{number:06}.json"
+        temporary = target.with_suffix(".tmp")
+
+        def stop(path, destination):
+            self.assertEqual((path, destination), (temporary, target))
+            self.assertEqual(run.load(path)["status"], "started")
+            raise KeyboardInterrupt
+
+        with patch.object(Path, "replace", stop), patch.object(run, "guard") as guard:
+            with self.assertRaises(KeyboardInterrupt):
+                self.execute(items, resume=number > 1)
+            guard.assert_not_called()
+        self.assertFalse(target.exists())
+        self.assertTrue(temporary.is_file())
+        return temporary
+
+    def test_uncommitted_first_receipt(self):
+        temporary = self.interrupt_first_save(1, SHORT)
+        original = temporary.read_bytes()
+        with self.assertRaisesRegex(ValueError, "Unregistered job files"):
+            run.audit(self.root, SHORT)
+        with self.assertRaises(ValueError):
+            self.execute()
+        with self.assertRaises(ValueError):
+            run.inspect(self.root, self.ctx, resume=True)
+        with run.writer(self.base) as other, self.assertRaises(ValueError):
+            run.inspect(self.root, self.ctx, resume=True, lock=other)
+        self.assertEqual(temporary.read_bytes(), original)
+        with patch.object(run, "guard", side_effect=worker) as guard:
+            self.execute(resume=True)
+            self.execute(resume=True)
+            guard.assert_called_once()
+        self.assertFalse(temporary.exists())
+        self.assertEqual([p.read_bytes() for p in self.root.glob("quarantine-*/*.tmp")], [original])
+        self.assertEqual(run.load(self.receipt)["status"], "complete")
+        self.assertFalse((self.receipt.parent/"000002.json").exists())
+        self.verify_identity(SHORT)
+
+    def test_uncommitted_later_receipt(self):
+        with patch.object(run, "guard", worker):
+            self.execute(SHORT[:2])
+        first_hash = run.digest(self.receipt)
+        temporary = self.interrupt_first_save(2, SHORT)
+        fragment = temporary.read_bytes()[:12]
+        temporary.write_bytes(fragment)
+        # A second interruption at the same job number must preserve both files.
+        self.interrupt_first_save(2, SHORT).write_bytes(b"")
+        with patch.object(run, "guard", side_effect=worker) as guard:
+            self.execute(resume=True)
+            guard.assert_called_once()
+        self.assertCountEqual([p.read_bytes() for p in self.root.glob("quarantine-*/000002.tmp")],
+                              [fragment, b""])
+        self.assertEqual(run.digest(self.receipt), first_hash)
+        second = run.load(temporary.with_suffix(".json"))
+        self.assertEqual((second["previous"], second["items"]), (first_hash, SHORT[2:]))
+        self.verify_identity(SHORT)
+
+    def reject_uncommitted(self, root):
+        with patch.object(run, "guard") as guard, patch.object(run, "publish") as publish:
+            with self.assertRaises(ValueError):
+                self.execute(resume=True, root=root)
+            guard.assert_not_called()
+            publish.assert_not_called()
+        self.assertFalse(list(root.glob("quarantine-*")))
+
+    def test_uncommitted_reject_unexpected_files(self):
+        for case in ("number", "padding", "directory", "symlink", "dangling", "hardlink",
+                     "log", "stage", "extra", "second", "output"):
+            with self.subTest(case=case):
+                root = self.base/case
+                root.mkdir()
+                temporary = root/"receipts/000001.tmp"
+                with run.writer(root):
+                    if case == "directory":
+                        temporary.mkdir()
+                    elif case in ("symlink", "dangling", "hardlink"):
+                        target = root/"target"
+                        if case != "dangling":
+                            target.write_text("test")
+                        if case == "hardlink":
+                            temporary.hardlink_to(target)
+                        else:
+                            temporary.symlink_to(target)
+                    else:
+                        if case == "number":
+                            temporary = temporary.with_name("000002.tmp")
+                        elif case == "padding":
+                            temporary = temporary.with_name("1.tmp")
+                        elif case == "log":
+                            temporary.with_suffix(".log").touch()
+                        elif case == "stage":
+                            temporary.with_suffix(".partial").mkdir()
+                        elif case == "extra":
+                            temporary.with_name("extra").touch()
+                        elif case == "second":
+                            temporary.with_name("000002.tmp").touch()
+                        elif case == "output":
+                            (root/"runs"/SHORT[0]).mkdir()
+                        temporary.touch()
+                info = temporary.lstat()
+                self.reject_uncommitted(root)
+                self.assertEqual(temporary.lstat(), info)
+
+    def test_uncommitted_reject_conflicting_history(self):
+        for case in ("started", "verified", "committed", "stale", "tampered"):
+            with self.subTest(case=case), patch.object(run, "guard", worker):
+                root = self.base/case
+                root.mkdir()
+                first = root/"receipts/000001.json"
+                if case == "started":
+                    with run.writer(root):
+                        header = run.History().header(first, SHORT[:1], self.ctx)
+                        run.save(first, dict(header, status="started"))
+                elif case == "verified":
+                    with patch.object(run, "publish", side_effect=KeyboardInterrupt), \
+                            self.assertRaises(KeyboardInterrupt):
+                        self.execute(SHORT[:1], root=root)
+                else:
+                    self.execute(SHORT[:1], root=root)
+                if case == "tampered":
+                    (root/"runs"/SHORT[0]/"data").write_text("changed")
+                elif case == "stale":
+                    run.save(first, dict(run.load(first), context={"synthetic": False}))
+                temporary = first.with_name("000001.tmp" if case == "committed" else "000002.tmp")
+                temporary.write_bytes(b"partial")
+                before = first.read_bytes()
+                self.reject_uncommitted(root)
+                self.assertEqual(first.read_bytes(), before)
+                self.assertEqual(temporary.read_bytes(), b"partial")
+
+    def interrupt_update(self, status):
+        replace = Path.replace
+
+        def stop(path, destination):
+            if destination == self.receipt and run.load(path)["status"] == status:
+                raise KeyboardInterrupt
+            return replace(path, destination)
+
+        with patch.object(Path, "replace", stop), patch.object(run, "guard", worker):
+            with self.assertRaises(KeyboardInterrupt):
+                self.execute()
+        with self.assertRaises(ValueError):
+            run.audit(self.root, SHORT)
+        return self.receipt.with_suffix(".tmp")
+
+    def test_interrupted_update_from_started(self):
+        temporary = self.interrupt_update("verified")
+        self.assertEqual(run.load(self.receipt)["status"], "started")
+        original = temporary.read_bytes()
+        # A complete-looking temporary receipt cannot establish worker success.
+        with patch.object(run, "guard", side_effect=worker) as guard:
+            self.execute(resume=True)
+            self.assertEqual(guard.call_count, 2)
+        self.assertEqual(run.load(self.receipt)["status"], "abandoned")
+        self.assertEqual([p.read_bytes() for p in self.root.glob("interrupted-update-*/*.tmp")],
+                         [original])
+        self.verify_identity(SHORT)
+
+    def test_interrupted_update_from_verified(self):
+        temporary = self.interrupt_update("complete")
+        self.assertEqual(run.load(self.receipt)["status"], "verified")
+        temporary.write_bytes(b"partial")
+        data = self.root/"runs"/SHORT[0]/"data"
+        data.write_text("changed")
+        with self.assertRaisesRegex(ValueError, "Corrupt output"):
+            self.execute(resume=True)
+        self.assertEqual(temporary.read_bytes(), b"partial")
+        data.write_text(SHORT[0])
+        with patch.object(run, "guard") as guard:
+            self.execute(resume=True)
+            guard.assert_not_called()
+        self.assertEqual(run.load(self.receipt)["recovered_after"], len(SHORT))
+        self.assertEqual([p.read_bytes() for p in self.root.glob("interrupted-update-*/*.tmp")],
+                         [b"partial"])
+        self.verify_identity(SHORT)
+
     def test_between_verified_renames(self):
         rename = Path.rename
 
