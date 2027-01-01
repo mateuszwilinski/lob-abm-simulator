@@ -1,5 +1,8 @@
 # Desktop measurements
 
+The [NetTrader cascade audit](cascades/README.md) traces scheduled contacts,
+order admissions and unfinished cascades on four fixed D paths.
+
 For initialization without trading, see the [opening liquidity study](opening_study/README.md).
 It compares natural owners and a fixed, feasible opening across six budget regimes.
 The [funding dynamics pilot](funding_dynamics/README.md) follows NetTrader requests
