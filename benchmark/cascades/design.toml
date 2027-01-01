@@ -1,0 +1,8 @@
+workload = "D"
+graph_seed = 1
+graph_sha256 = "d9d0f4de5862c2f55d88c4a7fb2ec397ebe944184cf9cbe35580ce027f3c2c41"
+seeds = [17, 20813]
+shares = [100, 5000]
+cash_per_share = 100
+slots = 72000
+window = 18000
