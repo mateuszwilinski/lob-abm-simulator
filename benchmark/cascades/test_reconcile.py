@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import reconcile as rc
+import verify
 
 
 def records(path, schema, rows):
@@ -100,6 +101,51 @@ class Verification(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     rc.check(self.compact)
                 path.write_text(original)
+
+
+class Pairing(unittest.TestCase):
+    """Tiny role counts exercise the same compact check as a rebuilt study."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.pair = Path(folder.name)
+        self.cases = [dict(seed=17,B=b,sources=3,processed=4,followers=0,fills=0)
+                      for b in (100,5000)]
+        for case in self.cases:
+            sub = self.pair/f"b{case['B']}"
+            sub.mkdir()
+            self.roots(sub,["limit","market","limit"])
+            # One clock fired without a target. No cancellation was recorded.
+            records(sub/"exchange.csv",rc.EXCHANGE,
+                    [[int(k=="cancel_attempts") for k in rc.EXCHANGE.split()]])
+        self.pairing(2,1,1)
+
+    def roots(self,sub,kinds):
+        # All three source attempts were suppressed (A=0).
+        records(sub/"roots.csv",rc.ROOT,
+                [[kind if k=="kind" else 0 for k in rc.ROOT.split()] for kind in kinds])
+
+    def pairing(self,*counts):
+        records(self.pair/"pairing.csv","kind initial matched outstanding differences sha256",
+                [(role,1000,n,1000,0,"0"*64) for role,n in zip(verify.KINDS,counts,strict=True)])
+
+    def test_valid(self):
+        verify.check_pairing(self.pair,self.cases)
+
+    def test_swap_preserves_total(self):
+        self.pairing(1,2,1)
+        with self.assertRaisesRegex(ValueError,"seed=17 B=100 role=LIMIT_ORDER expected=2 observed=1"):
+            verify.check_pairing(self.pair,self.cases)
+
+    def test_cancellation_attempts(self):
+        self.pairing(2,1,0)
+        with self.assertRaisesRegex(ValueError,"seed=17 B=100 role=CANCEL_ORDER expected=1 observed=0"):
+            verify.check_pairing(self.pair,self.cases)
+
+    def test_second_budget_only(self):
+        self.roots(self.pair/"b5000",["limit","market","market"])
+        with self.assertRaisesRegex(ValueError,"seed=17 B=5000 role=LIMIT_ORDER expected=1 observed=2"):
+            verify.check_pairing(self.pair,self.cases)
 
 
 if __name__=="__main__":
