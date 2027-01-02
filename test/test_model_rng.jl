@@ -63,6 +63,14 @@ using Distributions: Exponential
             @test rng_tail(model[][7].limit_clock) == rng_tail(clock)
             @test rng_tail(model[][7].limit_marks) == rng_tail(z)
             @test rng_tail(model[][31].limit_marks) == rng_tail(oracle(seed,31,4))
+            # Trader 31 tries both positive links, including sender 7.
+            # The optional zero link costs no draw. Only 57 gets a delay.
+            contact, delay = oracle(seed,31,7), oracle(seed,31,8)
+            rand(contact)
+            rand(contact)
+            randexp(delay)
+            @test rng_tail(model[][31].contact) == rng_tail(contact)
+            @test rng_tail(model[][31].delay) == rng_tail(delay)
             return trace, marks, result, stream_tail(model[],s.messages), drain_pending!(s.messages)
         end
         @test isequal(cascade(0), cascade(0; explicit=false))

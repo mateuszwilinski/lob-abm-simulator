@@ -1,5 +1,8 @@
 # NetTrader cascade audit (1.5a)
 
+See [how NetTraders share decisions](../../README.md#how-nettraders-share-decisions)
+for the rule that gives each admitted order one contact round.
+
 This opt-in experiment follows scheduled occurrences on the default EventCalendar.
 It uses the live simulator and its private callbacks. The simulation package never
 loads these files. All four D cases use 1,000 individual accounts, the natural
@@ -114,6 +117,10 @@ have no cascade. Use owner, kind and source ordinal for cross-budget pairing.
   Initial clocks use ordinal and time zero. Absent marks have zero bits and
   absent side is −1. All role records are compared before hashing. The pending
   totals include the next renewal beyond T. Cancellation targets may differ.
+  For each seed and each budget, the verifier checks `matched` separately
+  against limit and market counts in `roots.csv` and `cancel_attempts` in
+  `exchange.csv`. Suppressed sources and cancellations with no live target
+  count when their clocks fire. Scheduling a clock alone never counts.
 * Fingerprints use SHA-256. Midpoints are native Float64 bits, events nine
   little-endian words in CSV field order including the Float64 price. The
   prior control serializer in `heterogeneous_funding/common.jl` covers quotes,

@@ -76,7 +76,7 @@ julia --project=. examples/chart_fundamental.jl
 
 | Type | Role |
 | --- | --- |
-| `NetTrader` | Places random orders with optional funding constraints and can pass trading information to neighbors. |
+| [`NetTrader`](#how-nettraders-share-decisions) | Places random orders with optional funding constraints and can share buy or sell decisions with neighbors. |
 | `NoiseTrader` | Submits random limit and market orders and cancels resting orders. |
 | `MarketMaker` | Posts and refreshes ladders of quotes on both sides. |
 | `MarketTaker` | Splits a large order into a sequence of smaller market orders. |
@@ -385,10 +385,9 @@ added opening commitments to wealth. Both aggregate resources and trading
 activity can therefore change for the same configuration.
 
 For every strategy, the exchange sizes each proposed order against the
-owner’s free resources. Unrestricted traders submit the full demand. With no asks a funded market buy
-has zero capacity even with ample cash. An unrestricted buy can expire in
-full and still trigger the existing NetTrader propagation rule. An entirely unrestricted
-book has no ledger. In the following rules only funded sides are constrained.
+owner’s free resources. Unrestricted traders submit the full demand. An
+entirely unrestricted book has no ledger. In the following rules only
+funded sides are constrained.
 Direct `pass_order!` requires full funding and rejects an oversized request
 before trading. A buy uses free cash at passive prices in execution order,
 including self-fills. A limit remainder reserves its limit value. Market buys
@@ -631,6 +630,39 @@ provenance. The graph is simple and undirected. Each row connects distinct IDs
 with a probability in [0, 1]. Each pair may appear only once, in either
 orientation, even if the weights differ. Row order determines neighbour
 order. An empty file represents isolated traders.
+
+#### How NetTraders share decisions
+
+A NetTrader communicates “I have decided to buy” or “I have decided to sell.”
+An attempt becomes a submission when the exchange admits the full quantity
+or a smaller positive quantity. Each submission gets **one contact round**
+regardless of size, fill count or self-trading. A suppressed attempt stays
+private. In the handler, `fund_order!` returns `nothing` for suppression and an
+empty vector for a valid submission with no immediate executions.
+
+A limit can rest and spread immediately. A later passive fill, settlement
+update or cancellation starts no new round. Filling or cancelling the parent
+leaves scheduled responses intact. Without asks, a funded market buy is
+suppressed because no units can be priced. A seller with free shares can
+submit without bids, expire unfilled and spread. Unrestricted market orders
+can do so on either side.
+
+The trader visits neighbours in input order and skips zero-weight links.
+Each positive link gets one contact trial at the stated probability, even
+for the immediate sender, who cannot receive a direct reply. Each successful
+contact with an eligible neighbour draws a delay and schedules one message.
+A round can send zero, one or several messages. Longer loops and repeated
+visits are possible.
+
+Delivery starts a new attempt with the same order kind and side. The recipient
+draws its own size and, for limits, a price around the current midpoint or
+the fundamental if the midpoint is missing. Its current constraints apply.
+A suppressed follower has no children. Source clocks continue after suppression.
+
+The ordinary event log alone cannot reconstruct ancestry. In the
+[cascade audit](benchmark/cascades/README.md), an outstanding descendant at
+cutoff keeps a cascade open. Carry ancestry through warm-up to distinguish
+activity inside a window from descendants of sources that started there.
 
 ### Structured runs and replay
 

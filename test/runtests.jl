@@ -28,6 +28,7 @@ using .SimpleABM: Experiments
     include("scheduler_reference.jl")
     include("test_calendar.jl")
     include("test_scheduler_trading.jl")
+    include("test_propagation.jl")
     include("test_order_streams.jl")
     include("test_matching_strategies.jl")
     include("test_self_trading.jl")

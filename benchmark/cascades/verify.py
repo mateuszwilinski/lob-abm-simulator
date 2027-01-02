@@ -1,4 +1,5 @@
 """Reconcile local streams, or verify portable aggregates without Julia."""
+from collections import Counter
 import csv
 from hashlib import file_digest, sha256
 import json
@@ -135,6 +136,30 @@ def validate(case,seed,b):
     return dict(seed=seed,B=b,processed=exchange["processed"],**s)
 
 
+def check_pairing(pair,cases):
+    both=records(pair/"pairing.csv","kind initial matched outstanding differences sha256")
+    require(tuple(x["kind"] for x in both)==KINDS and all(x["differences"]=="0" and
+            x["initial"]==x["outstanding"]=="1000" and len(bytes.fromhex(x["sha256"]))==32
+            for x in both),"Role agreement")
+    for case in cases:
+        seed,b = case["seed"],case["B"]
+        sub = pair/f"b{b}"
+        # Every dispatched source has a root, even after a veto. Count cancel
+        # clocks that fired even if their owner had no live order to cancel.
+        counts = Counter(r.kind for r in read(sub/"roots.csv",audit.ROOT))
+        exchange, = read(sub/"exchange.csv",audit.EXCHANGE)
+        expected = {role:counts[kind] for role,kind in audit.KINDS.items()}
+        expected["CANCEL_ORDER"] = exchange.cancel_attempts
+        for row in both:
+            role,observed = row["kind"],row["matched"]
+            require(observed==str(expected[role]),
+                    f"Pairing mismatch seed={seed} B={b} role={role} "
+                    f"expected={expected[role]} observed={observed}")
+        require(sum(int(x["matched"]) for x in both[:2])==int(case["sources"]) and
+                int(case["processed"])==sum(int(x["matched"]) for x in both)
+                +int(case["followers"])+int(case["fills"]),"Exogenous counts")
+
+
 def study(dest,scope,raw=None):
     require(scope in ("all","seed17"),"Expected all or seed17")
     seeds = DESIGN["seeds"] if scope=="all" else DESIGN["seeds"][:1]
@@ -157,14 +182,7 @@ def study(dest,scope,raw=None):
         require(starts[0]==starts[1],"Opening assignment or FIFO changed",seed)
         if raw:
             paired(*signals,pair)
-        both=records(pair/"pairing.csv","kind initial matched outstanding differences sha256")
-        require(tuple(x["kind"] for x in both)==KINDS and all(x["differences"]=="0" and
-                x["initial"]==x["outstanding"]=="1000" and len(bytes.fromhex(x["sha256"]))==32
-                for x in both),"Role agreement")
-        for case in results[-2:]:
-            require(sum(int(x["matched"]) for x in both[:2])==int(case["sources"]) and
-                    int(case["processed"])==sum(int(x["matched"]) for x in both)
-                    +int(case["followers"])+int(case["fills"]),"Exogenous counts")
+        check_pairing(pair,results[-2:])
     if raw:
         write(dest,"runs",results)
     require(records(dest/"runs.csv")==[{k:str(v) for k,v in x.items()} for x in results],
